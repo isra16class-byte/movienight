@@ -4,9 +4,9 @@ const cassetteIcon = `<svg class="cassette-spin cassette-spin-cyan" width="16" h
 </svg>`;
 
 const params = new URLSearchParams(location.search);
-const fromRoom = params.get('fromRoom');
+const fromRoom = /^[a-f\d]{6}$/i.test(params.get('fromRoom') || '') ? params.get('fromRoom').toLowerCase() : null;
 const roomHostToken = fromRoom ? localStorage.getItem('mn_host_' + fromRoom) : null;
-const useLabel = fromRoom ? '🔁 USAR' : '▶ USAR';
+const useLabel = fromRoom ? 'Cambiar a esta cinta' : 'Usar';
 
 if (fromRoom) {
   document.getElementById('libTitle').textContent = 'ELEGIR CINTA PARA LA SALA';
@@ -15,9 +15,6 @@ if (fromRoom) {
   backLink.href = `/room/${fromRoom}`;
   backLink.textContent = '◂ Volver a la sala';
   document.getElementById('newUploadWrap').style.display = 'block';
-  if (!roomHostToken) {
-    document.getElementById('libTagline').textContent = 'No tienes permisos de host en esa sala desde este navegador — solo puedes ver la biblioteca.';
-  }
 }
 
 const tapeList = document.getElementById('tapeList');
@@ -58,6 +55,7 @@ function mnDialog({ title, message = '', showInput = false, inputType = 'text', 
     const errorEl = document.getElementById('mnModalError');
     const okBtn = document.getElementById('mnModalOk');
     const cancelBtn = document.getElementById('mnModalCancel');
+    const previousFocus = document.activeElement;
 
     titleEl.textContent = title;
     messageEl.textContent = message;
@@ -85,20 +83,26 @@ function mnDialog({ title, message = '', showInput = false, inputType = 'text', 
       mnModalHideTimer = setTimeout(() => { overlay.hidden = true; mnModalHideTimer = null; }, 150);
       okBtn.removeEventListener('click', onOk);
       cancelBtn.removeEventListener('click', onCancel);
-      input.removeEventListener('keydown', onKeydown);
+      overlay.removeEventListener('keydown', onKeydown);
       if (inputType === 'password') input.value = '';
+      if (previousFocus && !overlay.contains(previousFocus)) previousFocus.focus();
       resolve(result);
     }
     function onOk() { close(showInput ? input.value : true); }
     function onCancel() { close(showInput ? null : false); }
     function onKeydown(e) {
-      if (e.key === 'Enter') { e.preventDefault(); onOk(); }
+      if (e.key === 'Enter' && e.target === input) { e.preventDefault(); onOk(); }
       else if (e.key === 'Escape' && showCancel) onCancel();
+      else if (e.key === 'Tab') {
+        const first = showInput ? input : showCancel ? cancelBtn : okBtn;
+        if (e.shiftKey && e.target === first) { e.preventDefault(); okBtn.focus(); }
+        if (!e.shiftKey && e.target === okBtn) { e.preventDefault(); first.focus(); }
+      }
     }
 
     okBtn.addEventListener('click', onOk);
     cancelBtn.addEventListener('click', onCancel);
-    input.addEventListener('keydown', onKeydown);
+    overlay.addEventListener('keydown', onKeydown);
   });
 }
 function mnAlert(message, title = 'MovieNight') {
@@ -280,9 +284,16 @@ async function doRegister() {
 }
 
 async function doLogout() {
-  try { await fetch('/auth/logout', { method: 'POST' }); } catch (err) { /* igual se limpia el estado local */ }
+  try {
+    if (!(await fetch('/auth/logout', { method: 'POST' })).ok) throw new Error();
+  } catch {
+    await mnAlert('No se pudo cerrar la sesión. Intenta de nuevo.');
+    return;
+  }
   currentUser = null;
   renderAccountBar();
+  clearMyDrive();
+  loadTapes();
 }
 
 async function doForgotPassword(prefillEmail = '') {
@@ -300,71 +311,183 @@ async function doForgotPassword(prefillEmail = '') {
   }
 }
 
-refreshAuthState();
+const sources = { all: 'Todos', r2: 'Cloudflare R2', drive: 'Mi Drive', local: 'Disco local' };
+const catalogStatus = document.getElementById('catalogStatus');
+const myDrive = document.getElementById('myDrive');
+const driveConnectionStatus = document.getElementById('driveConnectionStatus');
+const importStatus = document.getElementById('driveImportStatus');
+const filters = document.getElementById('catalogFilters');
+const retryCatalog = document.getElementById('retryCatalog');
+const signInDrive = document.getElementById('signInDrive');
+const connectDrive = document.getElementById('connectDrive');
+const addDrive = document.getElementById('addDrive');
+const disconnectDrive = document.getElementById('disconnectDrive');
+const replaceDrive = document.getElementById('replaceDrive');
+const driveButtons = [connectDrive, addDrive, disconnectDrive, replaceDrive];
+let catalog = [];
+let catalogProviders = {};
+let activeSource = 'all';
+let driveAccount;
+let driveBusy = false;
+let loadGeneration = 0;
+let pickerLoader;
 
-async function loadTapes() {
+function emptyTapes(message) {
+  const li = document.createElement('li');
+  li.className = 'library-empty';
+  li.textContent = message;
+  tapeList.replaceChildren(li);
+}
+
+async function loadTapes(focusId) {
+  const generation = ++loadGeneration;
+  catalogStatus.textContent = 'Cargando cintas…';
+  tapeList.setAttribute('aria-busy', 'true');
+  retryCatalog.disabled = true;
   try {
-    const res = await mnLibraryFetch('/api/uploads');
-    const tapes = await res.json();
-    if (!res.ok || !Array.isArray(tapes)) {
-      // Ej. 429 por bloqueo de IP: mostrar el mensaje del servidor en vez de "no hay cintas".
-      tapeList.innerHTML = '';
-      const li = document.createElement('li');
-      li.className = 'library-empty';
-      li.textContent = (tapes && tapes.error) || 'No se pudo cargar la biblioteca. Intenta de nuevo.';
-      tapeList.appendChild(li);
-      return;
-    }
-    renderTapes(tapes);
+    const res = await mnLibraryFetch('/api/library');
+    const data = await res.json();
+    if (generation !== loadGeneration) return;
+    if (!res.ok) throw new Error(data.error || 'No se pudo cargar la biblioteca.');
+    catalog = data.items;
+    catalogProviders = data.providers;
+    const providers = Object.keys(sources).filter((source) => source === 'all'
+      || (data.providers[source] !== 'disabled' && data.providers[source] !== 'sign-in'));
+    if (!providers.includes(activeSource)) activeSource = 'all';
+    filters.replaceChildren(...providers.map((source) => {
+      const button = document.createElement('button');
+      button.className = 'catalog-btn';
+      button.textContent = sources[source];
+      button.setAttribute('aria-pressed', String(activeSource === source));
+      button.onclick = () => {
+        activeSource = source;
+        for (const item of filters.children) item.setAttribute('aria-pressed', String(item === button));
+        renderTapes();
+      };
+      return button;
+    }));
+    filters.hidden = providers.length < 2;
+    catalogStatus.textContent = providers.filter((source) => data.providers[source] === 'error')
+      .map((source) => `${sources[source]} no responde por ahora.`).join(' ');
+    retryCatalog.hidden = !catalogStatus.textContent;
+    driveAccount = data.driveAccount;
+    renderMyDrive();
+    return renderTapes(focusId);
   } catch (err) {
-    tapeList.innerHTML = '<li class="library-empty">No se pudo cargar la biblioteca. Intenta de nuevo.</li>';
+    if (generation !== loadGeneration) return;
+    emptyTapes(err.message || 'No se pudo cargar la biblioteca.');
+    catalogStatus.textContent = 'No se pudo actualizar la biblioteca.';
+    retryCatalog.hidden = false;
+    return false;
+  } finally {
+    if (generation === loadGeneration) {
+      tapeList.setAttribute('aria-busy', 'false');
+      retryCatalog.disabled = false;
+    }
   }
 }
 
-function renderTapes(tapes) {
+function renderMyDrive() {
+  const provider = catalogProviders.drive;
+  myDrive.hidden = !provider || provider === 'disabled';
+  const connected = driveAccount?.status === 'connected';
+  signInDrive.hidden = provider !== 'sign-in';
+  connectDrive.hidden = !driveAccount || connected;
+  connectDrive.textContent = driveAccount?.email ? 'Volver a conectar' : 'Conectar Google Drive';
+  addDrive.hidden = !connected;
+  disconnectDrive.hidden = !driveAccount || driveAccount.status === 'disconnected';
+  replaceDrive.hidden = driveAccount?.status !== 'disconnected' || !driveAccount.email;
+  for (const button of driveButtons) button.disabled = driveBusy;
+  const detail = {
+    'sign-in': 'Inicia sesión en MovieNight para conectar tu cuenta de Google.',
+    reconnect: 'Google Drive necesita una nueva autorización.',
+    disconnected: 'Conecta Google Drive para agregar tus MP4.',
+    available: 'Solo tú puedes elegir estas cintas en la biblioteca.',
+    error: 'No se completó la consulta a Google Drive.',
+  };
+  driveConnectionStatus.textContent = [driveAccount?.email, detail[provider]].filter(Boolean).join(' · ');
+}
+
+function clearMyDrive() {
+  ++loadGeneration;
+  catalog = catalog.filter((tape) => tape.source !== 'drive');
+  if (activeSource === 'drive') activeSource = 'all';
+  driveAccount = null;
+  catalogProviders = { ...catalogProviders, drive: catalogProviders.drive === 'disabled' ? 'disabled' : 'sign-in' };
+  importStatus.textContent = '';
+  renderMyDrive();
+  renderTapes();
+}
+
+function renderTapes(focusId) {
+  const tapes = catalog.filter((tape) => activeSource === 'all' || tape.source === activeSource);
   if (!tapes.length) {
-    tapeList.innerHTML = '<li class="library-empty">📼 Todavía no hay cintas subidas.<br>Crea una sala desde la pantalla principal y aparecerá aquí.</li>';
-    return;
+    emptyTapes(activeSource === 'all' ? 'Todavía no hay cintas en la biblioteca.' : 'No hay cintas de este origen.');
+    return false;
   }
-  tapeList.innerHTML = '';
+  tapeList.replaceChildren();
+  let importedRow;
   tapes.forEach(tape => {
     const li = document.createElement('li');
     li.className = 'tape-item';
     li.innerHTML = `
-      <span class="tape-item-icon">📼</span>
+      <span class="tape-item-icon" aria-hidden="true">📼</span>
       <div class="tape-item-info">
         <div class="tape-item-name">${escapeHtml(tape.displayName)}</div>
-        <div class="tape-item-meta">${formatSize(tape.size)} · ${formatDate(tape.mtime)}</div>
+        <div class="tape-item-meta">${sources[tape.source]} · ${formatSize(tape.size)} · ${formatDate(tape.mtime)}</div>
       </div>
       <div class="tape-item-actions">
         <button class="use-btn">${useLabel}</button>
-        <button class="delete-btn">🗑</button>
       </div>
     `;
-    li.querySelector('.use-btn').addEventListener('click', () => useTape(tape.filename, li));
-    li.querySelector('.delete-btn').addEventListener('click', () => deleteTape(tape.filename, li));
+    const use = li.querySelector('.use-btn');
+    use.setAttribute('aria-label', `${useLabel}: ${tape.displayName}`);
+    use.disabled = tape.availability !== 'available' || (tape.source === 'drive' && ['reconnect', 'disconnected'].includes(catalogProviders.drive));
+    use.addEventListener('click', () => useTape(tape, li));
+    if (tape.availability !== 'available') {
+      const status = document.createElement('div');
+      status.className = 'tape-item-meta';
+      status.textContent = tape.availability === 'changed' ? 'Cambio pendiente de confirmación' : 'Video no disponible';
+      li.querySelector('.tape-item-info').append(status);
+    }
+    const remove = document.createElement('button');
+    remove.className = 'delete-btn';
+    remove.textContent = tape.source === 'drive' ? 'Quitar' : '🗑';
+    remove.setAttribute('aria-label', `${tape.source === 'drive' ? 'Quitar de Mi Drive' : 'Borrar'}: ${tape.displayName}`);
+    remove.onclick = () => deleteTape(tape, remove);
+    li.querySelector('.tape-item-actions').append(remove);
     tapeList.appendChild(li);
+    if (focusId && tape.driveId === focusId) importedRow = li;
   });
+  if (importedRow) {
+    importedRow.tabIndex = -1;
+    importedRow.focus();
+  }
+  return !!importedRow;
 }
 
-async function useTape(filename, li) {
+async function useTape(tape, li) {
   const btn = li.querySelector('.use-btn');
+  const selection = tape.source === 'drive' ? { source: tape.source, driveId: tape.driveId }
+    : { source: tape.source, filename: tape.filename };
+  const sharing = tape.source === 'drive' ? 'Los invitados admitidos en la sala podrán ver esta cinta. El archivo seguirá privado en Google Drive.' : '';
   btn.disabled = true;
   btn.innerHTML = cassetteIcon;
   try {
     if (fromRoom) {
-      if (!roomHostToken) { await mnAlert('No tienes permisos de host en esa sala desde este navegador.'); btn.disabled = false; btn.textContent = useLabel; return; }
+      if (!(await mnConfirm([`¿Cambiar la cinta a «${tape.displayName}»? La sala quedará en pausa al inicio.`, sharing]
+        .filter(Boolean).join(' '), 'Cambiar cinta'))) return;
       const res = await fetch(`/room/${fromRoom}/change-video-from-upload`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ filename, hostToken: roomHostToken })
+        body: JSON.stringify({ ...selection, hostToken: roomHostToken })
       });
       const data = await res.json();
-      if (data.error) { await mnAlert('Error: ' + data.error); btn.disabled = false; btn.textContent = useLabel; return; }
+      if (!res.ok || data.error) throw new Error(data.error || 'No se pudo cambiar la cinta.');
       window.location = `/room/${fromRoom}`;
       return;
     }
-    const password = await mnPrompt({ title: 'Crear sala', placeholder: 'Contraseña de la sala (opcional)',
+    const password = await mnPrompt({ title: 'Crear sala', message: sharing, placeholder: 'Contraseña de la sala (opcional)',
       type: 'password', maxLength: 60, autocomplete: 'new-password', okLabel: 'Crear sala' });
     if (password === null) {
       btn.disabled = false;
@@ -376,33 +499,205 @@ async function useTape(filename, li) {
     const res = await mnLibraryFetch('/create-room-from-upload', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ filename, password: password.trim() })
+      body: JSON.stringify({ ...selection, password: password.trim() })
     });
     const data = await res.json();
-    if (data.error) { await mnAlert('Error: ' + data.error); btn.disabled = false; btn.textContent = useLabel; return; }
+    if (!res.ok || data.error) throw new Error(data.error || 'No se pudo crear la sala.');
     localStorage.setItem('mn_host_' + data.roomId, data.hostToken);
     window.location = `/room/${data.roomId}`;
   } catch (err) {
-    await mnAlert('No se pudo completar la acción. Intenta de nuevo.');
+    await mnAlert(err.message || 'No se pudo completar la acción. Intenta de nuevo.');
+  } finally {
     btn.disabled = false;
     btn.textContent = useLabel;
+    btn.focus();
   }
 }
 
-async function deleteTape(filename, li) {
-  if (!(await mnConfirm('¿Borrar esta cinta del servidor? No se puede deshacer.'))) return;
+async function deleteTape(tape, button) {
+  const fromDrive = tape.source === 'drive';
+  const message = fromDrive ? '¿Quitar esta cinta de Mi Drive? El video se conservará en Google Drive.'
+    : '¿Borrar esta cinta del servidor? No se puede deshacer.';
+  if (!(await mnConfirm(message))) return;
+  button.disabled = true;
   try {
-    const res = await mnLibraryFetch('/api/uploads/' + encodeURIComponent(filename), { method: 'DELETE' });
+    const res = fromDrive
+      ? await fetch(`/api/drive/items/${encodeURIComponent(tape.driveId)}`, { method: 'DELETE' })
+      : await mnLibraryFetch(`/api/uploads/${encodeURIComponent(tape.filename)}?source=${tape.source}`, { method: 'DELETE' });
     const data = await res.json();
-    if (data.error) { await mnAlert('Error: ' + data.error); return; }
-    li.remove();
-    if (!tapeList.children.length) renderTapes([]);
+    if (!res.ok) throw new Error(data.error || 'No se pudo quitar la cinta.');
+    await loadTapes();
+    const target = fromDrive && !addDrive.hidden ? addDrive : filters.querySelector('[aria-pressed="true"]');
+    target?.focus();
   } catch (err) {
-    await mnAlert('No se pudo borrar el archivo. Intenta de nuevo.');
+    await mnAlert(err.message || 'No se pudo quitar la cinta. Intenta de nuevo.');
+    button.disabled = false;
+    button.focus();
+  } finally {
+    button.disabled = false;
   }
 }
 
-loadTapes();
+function loadGooglePicker() {
+  if (pickerLoader) return pickerLoader;
+  pickerLoader = new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    let expired = false;
+    const timeout = setTimeout(fail, 12_000);
+    function fail() {
+      expired = true;
+      clearTimeout(timeout);
+      script.remove();
+      reject(new Error('No se pudo abrir el selector de Google Drive. Intenta de nuevo.'));
+    }
+    const load = () => {
+      if (expired) return;
+      window.gapi.load('picker', { callback: () => { clearTimeout(timeout); resolve(window.google.picker); }, onerror: fail });
+    };
+    if (window.gapi) { load(); return; }
+    script.src = 'https://apis.google.com/js/api.js';
+    script.onload = load;
+    script.onerror = fail;
+    document.head.append(script);
+  }).catch((err) => { pickerLoader = null; throw err; });
+  return pickerLoader;
+}
+
+async function postDrive(action, body = {}) {
+  const response = await fetch(`/api/drive/${action}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const data = await response.json();
+  if (!response.ok) throw Object.assign(new Error(data.error || 'No se pudo acceder a Drive.'), { code: data.code, confirmation: data.confirmation });
+  return data;
+}
+
+function pickVideo(picker, options) {
+  return new Promise((resolve) => {
+    const view = new picker.DocsView(picker.ViewId.DOCS_VIDEOS).setMode(picker.DocsViewMode.LIST);
+    const dialog = new picker.PickerBuilder().addView(view).setSelectableMimeTypes('video/mp4')
+      .setAppId(options.appId).setDeveloperKey(options.developerKey).setOAuthToken(options.accessToken)
+      .setOrigin(location.origin).setLocale('es')
+      .setCallback((result) => {
+        if (![picker.Action.PICKED, picker.Action.CANCEL].includes(result.action)) return;
+        dialog.setVisible(false);
+        resolve(result.action === picker.Action.PICKED ? result.docs?.[0] : null);
+      }).build();
+    dialog.setVisible(true);
+  });
+}
+
+async function withDriveAction(trigger, action) {
+  if (driveBusy) return;
+  const ownerId = currentUser?.id;
+  const sameAccount = () => ownerId === currentUser?.id;
+  driveBusy = true;
+  renderMyDrive();
+  importStatus.textContent = '';
+  let focused;
+  try {
+    focused = await action(sameAccount);
+  } catch (err) {
+    if (sameAccount()) {
+      importStatus.textContent = err.message || 'No se pudo completar la operación de Drive.';
+      if (err.code === 'DRIVE_RECONNECT') await loadTapes();
+    }
+  } finally {
+    driveBusy = false;
+    renderMyDrive();
+    if (sameAccount() && !focused) {
+      (trigger.hidden ? driveButtons.find((button) => !button.hidden) : trigger)?.focus();
+    }
+  }
+}
+
+function connectMyDrive(trigger, replace = false) {
+  return withDriveAction(trigger, async (sameAccount) => {
+    const message = replace
+      ? 'Al conectar una cuenta distinta, se quitarán de Mi Drive las cintas de la cuenta anterior. Los archivos seguirán en Google Drive.'
+      : 'MovieNight te llevará a Google para autorizar los archivos que elijas. Después volverás a esta biblioteca.';
+    if (!(await mnDialog({ title: trigger.textContent, message, okLabel: 'Continuar a Google' })) || !sameAccount()) return;
+    importStatus.textContent = 'Abriendo Google…';
+    const { url } = await postDrive('start', { roomId: fromRoom, replace });
+    if (sameAccount()) location.assign(url);
+  });
+}
+
+function disconnectMyDrive() {
+  return withDriveAction(disconnectDrive, async (sameAccount) => {
+    const count = driveAccount?.roomCount;
+    const impact = count ? ` La reproducción se interrumpirá en ${count === 1 ? '1 sala' : `${count} salas`} hasta que vuelvas a conectar esta cuenta o cambies de cinta.` : '';
+    if (!(await mnConfirm(`¿Desconectar tu cuenta de Google Drive?${impact}`, 'Desconectar Mi Drive')) || !sameAccount()) return;
+    importStatus.textContent = 'Desconectando…';
+    await postDrive('disconnect');
+    if (!sameAccount()) return;
+    await loadTapes();
+    if (sameAccount()) importStatus.textContent = 'Google Drive desconectado.';
+  });
+}
+
+function addFromDrive() {
+  return withDriveAction(addDrive, async (sameAccount) => {
+    importStatus.textContent = 'Abriendo el selector de Google Drive…';
+    const picker = await loadGooglePicker();
+    if (!sameAccount()) return;
+    const options = await postDrive('picker');
+    if (!sameAccount()) return;
+    const selected = await pickVideo(picker, options);
+    if (!sameAccount()) return;
+    if (!selected) { importStatus.textContent = 'Selección cancelada.'; return; }
+    importStatus.textContent = 'Verificando video…';
+    const selection = { fileId: selected.id, resourceKey: selected.resourceKey || undefined };
+    let result;
+    try { result = await postDrive('import', selection); } catch (err) {
+      if (!sameAccount()) return;
+      if (err.code !== 'DRIVE_CONFIRM_REVISION') throw err;
+      if (!(await mnConfirm('El archivo cambió en Drive. ¿Actualizar la cinta con la versión nueva?', 'Confirmar versión'))) {
+        importStatus.textContent = 'Actualización cancelada.';
+        await loadTapes();
+        return;
+      }
+      if (!sameAccount()) return;
+      result = await postDrive('import', { ...selection, confirmRevision: err.confirmation });
+    }
+    if (!sameAccount()) return;
+    activeSource = 'drive';
+    const focused = await loadTapes(result.item.driveId);
+    if (sameAccount()) importStatus.textContent = result.added ? 'Video agregado.' : result.updated ? 'Video actualizado.' : 'Este video ya estaba en Mi Drive.';
+    return focused;
+  });
+}
+
+const returnedFromDrive = params.get('drive');
+if (returnedFromDrive) {
+  const messages = { connected: 'Drive conectado. Ya puedes agregar un video.', cancelled: 'Conexión cancelada.',
+    permission: 'Falta el permiso de Google Drive. Vuelve a conectar y marca en Google el acceso a los archivos que elijas con MovieNight.',
+    offline: 'Google no concedió acceso para mantener la conexión. Vuelve a conectar y completa el consentimiento.',
+    identity: 'Google no confirmó el correo de la cuenta. Verifica tu cuenta y vuelve a conectar.',
+    expired: 'La autorización de Google venció. Vuelve a conectar para iniciar una nueva.',
+    account: 'Selecciona la misma cuenta. Para usar otra, desconecta Mi Drive y elige «Cambiar cuenta de Google».',
+    error: 'No se pudo conectar Google Drive.' };
+  importStatus.textContent = messages[returnedFromDrive] || '';
+  params.delete('drive');
+  history.replaceState(history.state, '', `${location.pathname}${params.size ? '?' + params : ''}`);
+}
+retryCatalog.onclick = () => loadTapes();
+signInDrive.onclick = doLogin;
+connectDrive.onclick = () => connectMyDrive(connectDrive);
+disconnectDrive.onclick = disconnectMyDrive;
+replaceDrive.onclick = () => connectMyDrive(replaceDrive, true);
+addDrive.onclick = addFromDrive;
+refreshAuthState().then(async () => {
+  await loadTapes();
+  if (returnedFromDrive) {
+    const target = [signInDrive, ...driveButtons].find((button) => !button.hidden);
+    target?.focus();
+  }
+});
+window.addEventListener('pageshow', async (event) => {
+  if (!event.persisted) return;
+  clearMyDrive();
+  await refreshAuthState();
+  await loadTapes();
+});
 
 // --- Subir una cinta nueva directo a la sala activa (solo cuando venimos de una sala) ---
 if (fromRoom) {

@@ -22,7 +22,7 @@ function optionalFunction(name) {
   return source.slice(start, end + 3);
 }
 const handlers = handler('join-room') + '\n' + handler('disconnect');
-const helpers = optionalFunction('roomHasConnectedUser') + optionalFunction('broadcastViewerList');
+const helpers = ['roomHasConnectedUser', 'broadcastViewerList', 'roomVideoPayload', 'emitRoomData'].map(optionalFunction).join('\n');
 
 // Handlers y reglas de host/acceso reales; transporte, avatar, reloj y persistencia simulados.
 function fixture() {
@@ -67,7 +67,7 @@ function fixture() {
       roomJoinAuthLimiter: { lockedMinutes: () => null, recordSuccess() {} },
       getSocketAvatarId: (s) => lookup(s),
       pushChatHistory: (room, message) => room.chatHistory.push(message),
-      videoDisplayName: (file) => file, logger: { error() {}, warn() {} },
+      roomVideoTitle: (room) => room.videoFile, logger: { error() {}, warn() {} }, drivePlayback: { revokeSocket() {} },
       roomStore: { saveRoom: (id) => saved.push(id) },
       isRoomOwner: hostAuth.isRoomOwner, assignHostOnJoin: hostAuth.assignHostOnJoin,
       setHost: (room, id, s) => hostAuth.setHost(io, room, id, s),

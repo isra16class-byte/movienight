@@ -93,7 +93,7 @@ test('SW: una instalación incompleta no activa el worker nuevo', async () => {
 
 test('SW: ignora sesión, admin, salas, API, videos, sockets y otros orígenes', async () => {
   const sw = worker();
-  for (const url of ['/auth/me', '/admin.html', '/admin/stats', '/api/uploads', '/room/abcdef', '/uploads/video.mp4', '/socket.io/socket.io.js', '/create-room', 'https://otro.test/style.css']) {
+  for (const url of ['/auth/me', '/admin.html', '/admin/stats', '/admin/drive/callback', '/api/drive/picker', '/api/uploads', '/api/library', '/room/abcdef', '/api/room/abcdef/media/id', '/uploads/video.mp4', '/socket.io/socket.io.js', '/create-room', 'https://otro.test/style.css']) {
     assert.equal(await sw.request(url), undefined, url);
   }
   assert.equal(await sw.request('/style.css', 'POST'), undefined);

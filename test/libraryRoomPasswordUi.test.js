@@ -31,7 +31,7 @@ class Element extends EventTarget {
   click() { this.dispatchEvent(new Event('click')); }
 }
 
-function fixture({ fromRoom = null, needsLibraryPassword = false } = {}) {
+function fixture({ fromRoom = null, needsLibraryPassword = false, drive = false } = {}) {
   const elements = new Map();
   const button = new Element();
   const state = { requests: [], libraryPassword: 'biblioteca-inicial', savedHost: [] };
@@ -58,12 +58,26 @@ function fixture({ fromRoom = null, needsLibraryPassword = false } = {}) {
       if (needsLibraryPassword && state.requests.length === 1) {
         return { status: 401, json: async () => ({ attemptsLeft: 2 }) };
       }
-      return { status: 200, json: async () => ({ roomId: 'abc123', hostToken: 'host-creado' }) };
+      return { status: 200, ok: true, json: async () => ({ roomId: 'abc123', hostToken: 'host-creado' }) };
     }
   };
   const useTape = vm.runInNewContext(client + '\nuseTape', context);
-  return { start: () => useTape('cinta.mp4', li), button, getModal, state, window };
+  const tape = drive ? { driveId: 'private-fixture-id', source: 'drive', displayName: 'Cinta privada' }
+    : { filename: 'cinta.mp4', source: 'local', displayName: 'Cinta de prueba' };
+  return { start: () => useTape(tape, li), button, getModal, state, window };
 }
+
+test('una cinta de Mi Drive anuncia el acceso de los invitados al crear o cambiar una sala', async () => {
+  for (const fromRoom of [null, 'abc123']) {
+    const f = fixture({ drive: true, fromRoom });
+    const pending = f.start();
+    assert.match(f.getModal('Message').textContent, /invitados admitidos.*privado en Google Drive/);
+    f.getModal('Cancel').click();
+    await pending;
+    assert.deepEqual(f.state.requests, []);
+    assert.equal(f.button.focused, true);
+  }
+});
 
 test('biblioteca crea una sala con la contraseña opcional y conserva la clave de biblioteca por separado', async () => {
   const f = fixture();
@@ -82,7 +96,7 @@ test('biblioteca crea una sala con la contraseña opcional y conserva la clave d
   assert.equal(input.value, '');
   assert.deepEqual(f.state.requests, [{
     url: '/create-room-from-upload',
-    body: { filename: 'cinta.mp4', password: 'sala de prueba' },
+    body: { source: 'local', filename: 'cinta.mp4', password: 'sala de prueba' },
     libraryPassword: 'biblioteca-inicial'
   }]);
   assert.deepEqual(f.state.savedHost, [['mn_host_abc123', 'host-creado']]);
@@ -136,14 +150,17 @@ test('el reintento de autenticación de biblioteca conserva la contraseña de sa
   assert.equal(f.state.libraryPassword, 'biblioteca-nueva');
 });
 
-test('cambiar la cinta en una sala existente va directo a la ruta de cambio', async () => {
+test('cambiar la cinta en una sala existente pide confirmación antes de la ruta de cambio', async () => {
   const f = fixture({ fromRoom: 'sala-existente' });
-  await f.start();
+  const pending = f.start();
+  assert.equal(f.getModal('Title').textContent, 'Cambiar cinta');
+  assert.deepEqual(f.state.requests, []);
+  f.getModal('Ok').click();
+  await pending;
   assert.deepEqual(f.state.requests, [{
     url: '/room/sala-existente/change-video-from-upload',
-    body: { filename: 'cinta.mp4', hostToken: 'host-de-prueba' },
+    body: { source: 'local', filename: 'cinta.mp4', hostToken: 'host-de-prueba' },
     libraryPassword: undefined
   }]);
-  assert.equal(f.getModal('Title').textContent, undefined);
   assert.equal(f.window.location, '/room/sala-existente');
 });

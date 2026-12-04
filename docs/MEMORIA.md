@@ -163,6 +163,10 @@ mover la barra de progreso — cualquier intento se revierte.
 
 ## Por dónde seguir
 
+**Mi Drive por usuario (2026-12-04).** Cada cuenta de MovieNight puede conectar Google e importar MP4 existentes desde el videoclub. PostgreSQL limita cada catálogo a su dueño. Una sala guarda el dueño de la cinta, su referencia y su revisión. Redis conserva la contraseña, los subtítulos y el estado de la sala. Los invitados admitidos reciben acceso temporal a esa cinta y versión. La conexión compartida queda reservada a las salas del piloto ya guardadas. R2 y disco local siguen disponibles como orígenes independientes. [Plan de Drive](PLAN-GOOGLE-DRIVE.md)
+
+- **Aceptación local con dos cuentas distintas de Google.** Cada sesión de MovieNight mostró su propia cuenta de Google en Mi Drive. Ambas recibieron `409` al intentar crear o cambiar una sala con la cinta ajena. Los invitados sin cuenta necesitaron la contraseña de cada sala y recibieron `206` tras entrar. Al desconectar la segunda conexión, su permiso anterior devolvió `403` y el de la primera siguió devolviendo `206`. Al reconectar se conservó el catálogo de la segunda sesión y el permiso nuevo devolvió `206`. [Resultados de la validación](PLAN-GOOGLE-DRIVE.md#validación-con-dos-cuentas-distintas-de-google)
+
 **Contraseña de sala desde la biblioteca (2026-11-26, PR #21).** «USAR» pide una contraseña opcional al crear una sala con una cinta guardada. Confirmar vacía crea una sala abierta y Cancelar evita la petición. La contraseña de sala se envía en el cuerpo y la de biblioteca conserva su cabecera. La ruta de cambio de cinta en una sala existente sigue su flujo habitual. Cinco regresiones, suite **260/260**, lint, sintaxis y fuentes correctos.
 
 - **Despliegue:** `6bb57a3` con una recreación solo de app. Redis y Postgres conservaron sus contenedores y tiempos de inicio. Biblioteca y `/health` 200 por HTTPS, JavaScript público idéntico al del commit y una sala existente recuperada, con cero conexiones, subidas y errores de R2.

@@ -61,6 +61,10 @@ const roomStore = require('./lib/roomStore');
 // responde. A diferencia de Redis, acá NO configurar DATABASE_URL es un modo válido: el resto de la
 // app (salas anónimas por hostToken) sigue funcionando igual, solo /auth/* queda deshabilitado.
 const db = require('./lib/db');
+const driveConfig = require('./lib/driveConfig').readDriveConfig();
+const { DriveError, makeDrive } = require('./lib/drive');
+const { makeDriveRepository } = require('./lib/driveRepository');
+const { makeDrivePlayback } = require('./lib/drivePlayback');
 
 // Sesiones de usuario reales (Fase 2bis del plan de producción, "Sesiones") — ver lib/sessionStore.js
 // para el detalle de por qué un store propio sobre Redis en vez de una librería como connect-redis.
@@ -206,7 +210,7 @@ app.use(helmet({
       // Si alguien agrega un <script> inline a una página nueva o existente, esta CSP lo va a
       // bloquear: es intencional. La forma correcta de agregar JS nuevo es como archivo en
       // public/js/ referenciado con <script src="/js/...">, no inline.
-      scriptSrc: ["'self'"],
+      scriptSrc: [(req) => allowDrivePicker(req) ? "'self' https://apis.google.com" : "'self'"],
       scriptSrcAttr: ["'none'"],
       // Desde los 2 pasos de conversión de style="..." (los 58 estáticos pasaron a clases en
       // public/style.css y los 4 colores dinámicos de room.js a elemento.style.setProperty('--user-color', ...)),
@@ -222,7 +226,9 @@ app.use(helmet({
       // 'self' + (si hay R2) el endpoint de subida prefirmada y el bucket público — el navegador
       // hace fetch()/XHR directo contra esos hosts (ver public/index.html y public/library.html,
       // putDirectToR2()).
-      connectSrc: ["'self'", ...r2CspOrigins.connectSrc],
+      connectSrc: [(req) => ["'self'", ...r2CspOrigins.connectSrc,
+        ...(allowDrivePicker(req) ? ['https://apis.google.com'] : [])].join(' ')],
+      frameSrc: [(req) => allowDrivePicker(req) ? "'self' https://docs.google.com https://drive.google.com" : "'self'"],
       // 'self' + (si hay R2) el bucket público — de ahí sale el <video src>/<track src> que reproduce
       // cada espectador cuando el video vive en R2 en vez de en disco local.
       mediaSrc: ["'self'", ...r2CspOrigins.mediaSrc],
@@ -238,6 +244,15 @@ app.use(helmet({
   },
   hsts: RUNNING_WITHOUT_HTTPS ? false : undefined
 }));
+
+function allowDrivePicker(req) {
+  return driveConfig && ['/library.html', '/library.html/'].includes(req.path.toLowerCase());
+}
+
+app.use((req, res, next) => {
+  if (allowDrivePicker(req)) res.set('Referrer-Policy', 'strict-origin-when-cross-origin');
+  next();
+});
 
 // Middleware de Express que hace cumplir el mismo ALLOWED_ORIGINS ya definido arriba (junto a la
 // creación de `io`, que necesita el mismo valor para su propia config de CORS). `origin: false` le
@@ -401,7 +416,8 @@ const generalApiLimiter = rateLimit({
   // El healthcheck (Fase 1.5) y las métricas (Fase 4) pueden consultarse seguido por un
   // orquestador/hosting o un monitor externo — no tiene sentido que compitan por el mismo cupo que
   // el resto de la API ni que un chequeo automatizado termine bloqueado.
-  skip: (req) => req.path === '/health' || req.path === '/healthz' || req.path === '/metrics',
+  skip: (req) => req.path === '/health' || req.path === '/healthz' || req.path === '/metrics'
+    || (!!driveConfig && ['GET', 'HEAD'].includes(req.method) && /^\/api\/room\/[a-f\d]{6}\/media\/[\w-]{32}$/i.test(req.path)),
   message: { error: 'Demasiadas solicitudes desde esta IP. Esperá un momento y volvé a intentar.' }
 });
 app.use(generalApiLimiter);
@@ -1110,7 +1126,7 @@ app.get('/admin/rooms', requireAdmin, async (req, res) => {
         viewerCount: room.viewers,
         owner: room.ownerUserId ? (ownerEmailById.get(room.ownerUserId) || 'cuenta borrada') : 'anónima',
         lastActivity: room.lastActivity ? new Date(room.lastActivity).toISOString() : null,
-        videoRef: videoDisplayName(room.videoFile),
+        videoRef: roomVideoTitle(room),
         host: room.hostSocketId ? {
           name: room.userNames.get(room.hostSocketId) || null,
           userId: (hostSocket && hostSocket.userId) || null
@@ -1221,7 +1237,119 @@ app.post('/admin/rooms/close-all', requireSameOrigin, requireAdmin, async (req, 
 //             mutedUserIds:Set<userId>, userNames:Map(socketId->name),
 //             bufferingSockets:Set<socketId>, recentDisconnects:Map(userId->{timer,username}),
 //             chatHistory:Array<msg> }
-const rooms = {};
+const rooms = Object.create(null);
+
+function countDriveRooms(ownerId, driveId) {
+  return Object.values(rooms).filter(({ driveVideo }) => driveVideo
+    && (driveVideo.ownerUserId ?? null) === ownerId && (!driveId || driveVideo.id === driveId)).length;
+}
+
+const drive = driveConfig && makeDrive({
+  config: driveConfig,
+  repository: makeDriveRepository(db.getPool),
+  countRooms: countDriveRooms,
+  onFileUnavailable(driveId, reason) {
+    for (const [id, room] of Object.entries(rooms)) {
+      if (room.driveVideo?.id === driveId) drivePlayback.invalidate(id, reason);
+    }
+  },
+  onConnectionUnavailable(ownerId) {
+    for (const [id, room] of Object.entries(rooms)) {
+      if (room.driveVideo && (room.driveVideo.ownerUserId ?? null) === ownerId) drivePlayback.invalidate(id, 'unavailable', true);
+    }
+  },
+});
+const drivePlayback = makeDrivePlayback({ drive, rooms, secure: driveConfig?.origin.startsWith('https:') ?? !RUNNING_WITHOUT_HTTPS, logger });
+
+function handleDrive(action) {
+  return async (req, res) => {
+    res.set({ 'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer' });
+    try { await action(req, res); } catch (err) {
+      if (err instanceof DriveError) {
+        return res.status(err.status).json({ error: err.message, code: err.code, confirmation: err.confirmation });
+      }
+      logger.warn({ route: req.route.path }, 'No se completó la operación de Drive');
+      res.status(503).json({ error: 'Drive no responde por ahora. Intenta de nuevo.' });
+    }
+  };
+}
+
+function requireDrive(_req, res, next) {
+  if (drive) next();
+  else res.status(404).json({ error: 'Google Drive no está habilitado.' });
+}
+
+async function requireDriveAccount(req, res, next) {
+  try {
+    if (req.session?.userId && await db.findUserById(req.session.userId)) return next();
+    res.status(401).json({ error: 'Inicia sesión en MovieNight para usar Mi Drive.' });
+  } catch {
+    res.status(503).json({ error: 'No se pudo verificar tu cuenta de MovieNight.' });
+  }
+}
+
+app.post('/api/drive/start', requireDrive, requireSameOrigin, requireDriveAccount, handleDrive(async (req, res) => {
+  if (req.get('host') !== new URL(driveConfig.origin).host || (req.get('origin') && req.get('origin') !== driveConfig.origin)) {
+    throw new DriveError(400, 'Abre MovieNight desde el origen configurado para conectar Google Drive.');
+  }
+  const { roomId, replace } = req.body || {};
+  const ownerId = req.session.userId;
+  const url = await drive.mutate(ownerId, () => drive.startOAuth({ sessionId: req.sessionID, ownerId, roomId, replace: replace === true }));
+  res.json({ url });
+}));
+
+// Conserva la URI registrada en Google durante el piloto.
+app.get('/admin/drive/callback', requireDrive, requireDriveAccount, handleDrive(async (req, res) => {
+  const ownerId = req.session.userId;
+  const state = drive.consumeState(req.query.state, req.sessionID, ownerId);
+  if (!state) throw new DriveError(400, 'La solicitud para conectar Drive venció o ya se usó. Vuelve a Mi Drive e inténtalo de nuevo.');
+  let result = 'cancelled';
+  if (!req.query.error && typeof req.query.code === 'string') {
+    try {
+      await drive.finishOAuth(state, req.query.code, async () => {
+        const session = await new Promise((resolve, reject) => req.sessionStore.get(req.sessionID,
+          (err, session) => err ? reject(err) : resolve(session)));
+        return session?.userId === ownerId && !!(await db.findUserById(ownerId));
+      });
+      result = 'connected';
+    } catch (err) {
+      const outcomes = {
+        DRIVE_DIFFERENT_ACCOUNT: 'account', DRIVE_OAUTH_SCOPE: 'permission', DRIVE_OAUTH_OFFLINE: 'offline',
+        DRIVE_OAUTH_IDENTITY: 'identity', DRIVE_RECONNECT: 'expired',
+      };
+      result = err instanceof DriveError ? outcomes[err.code] || 'error' : 'error';
+      logger.warn({ reason: result }, 'No se completó la conexión OAuth de Google Drive');
+    }
+  }
+  const destination = new URL(state.destination, driveConfig.origin);
+  destination.searchParams.set('drive', result);
+  res.redirect(303, destination.pathname + destination.search);
+}));
+
+app.post('/api/drive/disconnect', requireDrive, requireSameOrigin, requireDriveAccount, handleDrive(async (req, res) => {
+  const ownerId = req.session.userId;
+  await drive.mutate(ownerId, () => drive.disconnect(ownerId));
+  res.json({ ok: true });
+}));
+
+app.post('/api/drive/picker', requireDrive, requireSameOrigin, requireDriveAccount, handleDrive(async (req, res) => {
+  const ownerId = req.session.userId;
+  res.json(await drive.mutate(ownerId, () => drive.picker(ownerId)));
+}));
+
+app.post('/api/drive/import', requireDrive, requireSameOrigin, requireDriveAccount, handleDrive(async (req, res) => {
+  const ownerId = req.session.userId;
+  res.json(await drive.mutate(ownerId, () => drive.importFile(ownerId, req.body || {})));
+}));
+
+app.delete('/api/drive/items/:id', requireDrive, requireSameOrigin, requireDriveAccount, handleDrive(async (req, res) => {
+  const ownerId = req.session.userId;
+  await drive.mutate(ownerId, () => drive.remove(ownerId, req.params.id));
+  res.json({ ok: true });
+}));
+
+app.post('/api/room/:id/playback', requireDrive, requireSameOrigin, drivePlayback.exchange);
+app.get('/api/room/:id/media/:playbackId', requireDrive, drivePlayback.media);
 
 const CHAT_HISTORY_LIMIT = 50;
 
@@ -1474,12 +1602,13 @@ const VIDEO_EXTENSIONS = ['.mp4', '.mkv', '.mov', '.webm', '.avi', '.m4v'];
 // del objeto en el bucket (ver `r2.makeObjectKey`), así que hace falta una versión async que
 // pregunte a R2 en vez de al filesystem — de ahí el `await` en las rutas que la usan.
 const uploadReference = require('./lib/uploadReference');
-const { displayNameFor, videoDisplayName } = uploadReference;
-function isValidUploadReference(filename) {
-  return uploadReference.isValidUploadReference(filename, { r2, uploadDir: UPLOAD_DIR });
+const { displayNameFor, roomVideoTitle } = uploadReference;
+const defaultVideoSource = uploadReference.legacySource(r2);
+function isValidUploadReference(filename, source) {
+  return uploadReference.isValidUploadReference(filename, { r2, uploadDir: UPLOAD_DIR, source });
 }
-function videoUrlForExistingFile(filename) {
-  return uploadReference.videoUrlForExistingFile(filename, { r2 });
+function videoUrlForExistingFile(filename, source) {
+  return uploadReference.videoUrlForExistingFile(filename, { r2, source });
 }
 
 // --- Fase 2.5 del plan de producción: validar un video YA existente en la biblioteca -------------
@@ -1493,8 +1622,8 @@ function videoUrlForExistingFile(filename) {
 // es leer unos pocos KB, no el archivo entero, así que no vale la pena distinguir los dos casos).
 // Si no pasa la validación, se borra de la biblioteca (disco o R2) — no tiene sentido dejarlo
 // disponible para reusar en otra sala si ya se sabe que no es un video real.
-async function readExistingVideoHead(filename) {
-  if (r2.isR2Enabled()) return r2.getObjectHead(filename, fileValidation.SNIFF_BYTES);
+async function readExistingVideoHead(filename, source) {
+  if (source === 'r2') return r2.getObjectHead(filename, fileValidation.SNIFF_BYTES);
   const fd = fs.openSync(path.join(UPLOAD_DIR, filename), 'r');
   try {
     const buffer = Buffer.alloc(fileValidation.SNIFF_BYTES);
@@ -1505,20 +1634,20 @@ async function readExistingVideoHead(filename) {
   }
 }
 
-async function deleteExistingVideo(filename) {
-  if (r2.isR2Enabled()) return r2.deleteObject(filename);
-  fs.unlinkSync(path.join(UPLOAD_DIR, filename));
+async function deleteExistingVideo(filename, source) {
+  if (source === 'r2') return r2.deleteObject(filename);
+  return fs.promises.unlink(path.join(UPLOAD_DIR, filename));
 }
 
 // Devuelve `{ valid: true }` o `{ valid: false, reason }`. Los errores de infraestructura (R2/disco
 // inalcanzable) se propagan (throw) en vez de devolverse como "inválido" — eso lo maneja cada caller
 // como el error 502 que ya usan para el resto de los fallos de R2, no como un 400 de contenido.
-async function rejectIfInvalidExistingVideo(filename) {
-  const head = await readExistingVideoHead(filename);
+async function rejectIfInvalidExistingVideo(filename, source) {
+  const head = await readExistingVideoHead(filename, source);
   const result = await fileValidation.isValidVideoBuffer(head);
   if (!result.valid) {
     try {
-      await deleteExistingVideo(filename);
+      await deleteExistingVideo(filename, source);
     } catch (err) {
       logger.error({ err, filename }, 'Error borrando de la biblioteca un archivo que no pasó la validación');
     }
@@ -1542,6 +1671,8 @@ function srtToVtt(content) {
 async function makeRoom(videoFile, password, ownerUserId = null) {
   return {
     videoFile,
+    driveVideo: null,
+    videoVersion: 0,
     subtitleFile: null,
     viewers: 0,
     // emptySince (paso 7 del panel de administración): timestamp desde el que la sala tiene 0
@@ -1691,77 +1822,137 @@ app.post('/create-room', requireAccountToCreateRoom, requireUploadAuth, checkSto
 // memoria/Redis) — se corrige acá para que las dos formas de crear una sala pidan la misma
 // contraseña. El cliente (library.html) ya la maneja vía mnLibraryFetch, que reintenta con el
 // prompt correspondiente ante un 401.
-app.post('/create-room-from-upload', requireAccountToCreateRoom, requireUploadAuth, async (req, res) => {
+async function withLibraryVideo(body, ownerId, useVideo) {
+  const { filename, driveId, source = driveId === undefined ? defaultVideoSource : 'drive' } = body;
+  if (source === 'drive' && filename === undefined && driveId !== undefined) {
+    if (!drive) throw new DriveError(404, 'Drive no está disponible.');
+    if (!ownerId) throw new DriveError(403, 'Inicia sesión en MovieNight para usar Mi Drive.');
+    return drive.mutate(ownerId, async () => {
+      const entry = await drive.resolve(ownerId, driveId);
+      return useVideo({ videoFile: null, driveVideo: { id: entry.id, title: entry.title, revision: entry.revision, ownerUserId: ownerId } });
+    });
+  }
+  if (driveId !== undefined || !['r2', 'local'].includes(source)) {
+    throw new DriveError(400, 'Elegí una sola cinta y su origen.');
+  }
+  if (!(await isValidUploadReference(filename, source))) throw new DriveError(400, 'Ese archivo no existe');
+  const validation = await rejectIfInvalidExistingVideo(filename, source);
+  if (!validation.valid) throw new DriveError(400, `El video no pasó la validación de contenido: ${validation.reason}`);
+  return useVideo({ videoFile: videoUrlForExistingFile(filename, source), driveVideo: null });
+}
+
+function libraryVideoError(err, req, res) {
+  if (err instanceof DriveError) return res.status(err.status).json({ error: err.message, code: err.code });
+  reportHttpError(err, req, req.route.path);
+  logger.error({ err }, 'Error procesando una cinta de la biblioteca');
+  return res.status(502).json({ error: 'No se pudo consultar el origen de la cinta. Intenta de nuevo.' });
+}
+
+async function saveVideoSelection(roomId, room, strict) {
+  try { await roomStore.saveRoom(roomId, room, { strict }); } catch {
+    throw new DriveError(503, 'No se pudo guardar la sala. Intenta de nuevo.');
+  }
+}
+
+app.post('/create-room-from-upload', requireSameOrigin, requireAccountToCreateRoom, requireUploadAuth, async (req, res) => {
   try {
-    const { filename, password } = req.body || {};
-    if (!(await isValidUploadReference(filename))) return res.status(400).json({ error: 'Ese archivo no existe' });
-    // Fase 2.5 del plan de producción: necesario sobre todo para el camino de subida directa a R2 por
-    // URL prefirmada (ver rejectIfInvalidExistingVideo más arriba) — acá es la primera vez que el
-    // server llega a mirar el contenido real de un archivo subido por ese camino.
-    const validation = await rejectIfInvalidExistingVideo(filename);
-    if (!validation.valid) return res.status(400).json({ error: `El video no pasó la validación de contenido: ${validation.reason}` });
-    const roomId = makeRoomId();
-    // Mismo criterio que /create-room: si hay sesión iniciada, la sala queda "con dueño" (ver
-    // isRoomOwner()); si no, sigue el esquema anónimo de hostToken de siempre.
-    const ownerUserId = (req.session && req.session.userId) || null;
-    const room = await makeRoom(videoUrlForExistingFile(filename), (password || '').trim(), ownerUserId);
-    rooms[roomId] = room;
-    await roomStore.saveRoom(roomId, room);
-    res.json({ roomId, hostToken: room.hostToken });
+    const body = req.body || {};
+    await withLibraryVideo(body, req.session?.userId, async (selection) => {
+      const roomId = makeRoomId();
+      const room = await makeRoom(selection.videoFile, (body.password || '').trim(), req.session?.userId);
+      room.driveVideo = selection.driveVideo;
+      await saveVideoSelection(roomId, room, !!room.driveVideo);
+      rooms[roomId] = room;
+      res.json({ roomId, hostToken: room.hostToken });
+    });
   } catch (err) {
-    logger.error({ err }, 'Error creando sala desde biblioteca (R2)');
-    reportHttpError(err, req, '/create-room-from-upload');
-    res.status(502).json({ error: 'No se pudo consultar Cloudflare R2 (revisa credenciales/conexión).' });
+    libraryVideoError(err, req, res);
   }
 });
 
-app.post('/room/:id/change-video', requireUploadAuth, checkStorageLimits, uploadVideoTracked, rejectIfInvalidVideo, async (req, res) => {
+function roomVideoPayload(room) {
+  return { videoFile: room.videoFile, source: room.driveVideo ? 'drive' : undefined, videoVersion: room.videoVersion };
+}
+
+function emitRoomData(socket, roomId, room) {
+  socket.emit('room-data', { ...roomVideoPayload(room), subtitleFile: room.subtitleFile, position: room.videoPosition });
+  if (room.driveVideo) drivePlayback.offer(socket, roomId, room);
+}
+
+async function commitVideoChange(req, room, expectedVersion, selection, auth) {
+  const roomId = req.params.id;
+  if (rooms[roomId] !== room) throw new DriveError(404, 'Sala no existe');
+  if (!isRoomOwner(room, auth)) throw new DriveError(403, 'No autorizado');
+  if (room.videoChangePending || room.videoVersion !== expectedVersion) {
+    throw new DriveError(409, 'La cinta ya cambió o hay un cambio en curso. Volvé a elegir.');
+  }
+  const next = { ...selection, videoVersion: expectedVersion + 1, videoPosition: { time: 0, paused: true } };
+  const changedMsg = { system: true, avatarId: null, text: `📼 Cambiaron la cinta: ${roomVideoTitle(next)}` };
+  const snapshot = { ...room, ...next, chatHistory: [...room.chatHistory] };
+  pushChatHistory(snapshot, changedMsg);
+  room.videoChangePending = true;
+  try {
+    await saveVideoSelection(roomId, snapshot, true);
+    if (rooms[roomId] !== room) throw new DriveError(404, 'Sala no existe');
+    Object.assign(room, next, { lastActivity: snapshot.lastActivity });
+    pushChatHistory(room, changedMsg);
+    drivePlayback.revokeRoom(roomId);
+    io.to(roomId).emit('chat-message', changedMsg);
+    io.to(roomId).emit('video-changed', roomVideoPayload(room));
+    if (room.driveVideo) {
+      for (const socketId of room.userNames.keys()) drivePlayback.offer(io.sockets.sockets.get(socketId), roomId, room);
+    }
+  } finally {
+    room.videoChangePending = false;
+    if (room.saveAfterVideoChange && rooms[roomId] === room) {
+      room.saveAfterVideoChange = false;
+      void roomStore.saveRoom(roomId, room);
+    }
+  }
+}
+
+function captureVideoChange(req, res, next) {
+  req.videoRoom = rooms[req.params.id];
+  req.videoVersion = req.videoRoom?.videoVersion;
+  next();
+}
+
+app.post('/room/:id/change-video', requireUploadAuth, captureVideoChange, checkStorageLimits, uploadVideoTracked, rejectIfInvalidVideo, async (req, res) => {
   const room = rooms[req.params.id];
   if (!room) return res.status(404).json({ error: 'Sala no existe' });
   // Fase 2bis, "migración del rol de host": si la sala tiene dueño (room.ownerUserId), solo la sesión
   // de esa cuenta autoriza esto — un hostToken de localStorage ya no alcanza (ver isRoomOwner()).
-  if (!isRoomOwner(room, { hostToken: req.body.hostToken, sessionUserId: req.session && req.session.userId })) {
+  const auth = { hostToken: req.body.hostToken, sessionUserId: req.session?.userId };
+  if (!isRoomOwner(room, auth)) {
     return res.status(403).json({ error: 'No autorizado' });
   }
   if (!req.file) return res.status(400).json({ error: 'No llegó ningún video' });
-  room.videoFile = videoUrlForUploadedFile(req.file);
-  room.videoPosition = { time: 0, paused: true }; // cinta nueva: arranca de 0, no de donde iba la anterior
-  const changedMsg = { system: true, avatarId: null, text: `📼 Cambiaron la cinta: ${videoDisplayName(room.videoFile)}` };
-  pushChatHistory(room, changedMsg);
-  io.to(req.params.id).emit('chat-message', changedMsg);
-  io.to(req.params.id).emit('video-changed', { videoFile: room.videoFile });
-  await roomStore.saveRoom(req.params.id, room);
-  res.json({ ok: true });
+  try {
+    await commitVideoChange(req, req.videoRoom, req.videoVersion, { videoFile: videoUrlForUploadedFile(req.file), driveVideo: null }, auth);
+    res.json({ ok: true });
+  } catch (err) {
+    libraryVideoError(err, req, res);
+  }
 });
 
 // Cambiar la cinta de una sala ya existente reutilizando un video de la biblioteca (sin resubir nada)
-app.post('/room/:id/change-video-from-upload', async (req, res) => {
+app.post('/room/:id/change-video-from-upload', requireSameOrigin, async (req, res) => {
   const room = rooms[req.params.id];
   if (!room) return res.status(404).json({ error: 'Sala no existe' });
-  const { filename, hostToken } = req.body || {};
+  const { hostToken } = req.body || {};
+  const auth = { hostToken, sessionUserId: req.session?.userId };
   // Fase 2bis, "migración del rol de host": mismo criterio que change-video (ver isRoomOwner()).
-  if (!isRoomOwner(room, { hostToken, sessionUserId: req.session && req.session.userId })) {
+  if (!isRoomOwner(room, auth)) {
     return res.status(403).json({ error: 'No autorizado' });
   }
+  const expectedVersion = room.videoVersion;
   try {
-    if (!(await isValidUploadReference(filename))) return res.status(400).json({ error: 'Ese archivo no existe' });
-    // Fase 2.5 del plan de producción: mismo criterio que /create-room-from-upload (ver
-    // rejectIfInvalidExistingVideo más arriba).
-    const validation = await rejectIfInvalidExistingVideo(filename);
-    if (!validation.valid) return res.status(400).json({ error: `El video no pasó la validación de contenido: ${validation.reason}` });
+    await withLibraryVideo(req.body || {}, auth.sessionUserId,
+      (selection) => commitVideoChange(req, room, expectedVersion, selection, auth));
+    res.json({ ok: true });
   } catch (err) {
-    logger.error({ err, filename }, 'Error validando cinta de biblioteca (R2)');
-    reportHttpError(err, req, '/room/:id/change-video-from-upload');
-    return res.status(502).json({ error: 'No se pudo consultar Cloudflare R2 (revisa credenciales/conexión).' });
+    libraryVideoError(err, req, res);
   }
-  room.videoFile = videoUrlForExistingFile(filename);
-  room.videoPosition = { time: 0, paused: true }; // cinta nueva: arranca de 0, no de donde iba la anterior
-  const changedMsg = { system: true, avatarId: null, text: `📼 Cambiaron la cinta: ${videoDisplayName(room.videoFile)}` };
-  pushChatHistory(room, changedMsg);
-  io.to(req.params.id).emit('chat-message', changedMsg);
-  io.to(req.params.id).emit('video-changed', { videoFile: room.videoFile });
-  await roomStore.saveRoom(req.params.id, room);
-  res.json({ ok: true });
 });
 
 // Subir subtítulos (.srt o .vtt) para la sala activa
@@ -1955,57 +2146,72 @@ app.get('/api/room/:id', (req, res) => {
 // de listObjects() en lib/r2.js — por eso no hace falta tocar nada de public/library.html: para el
 // cliente es indistinguible si el `filename` que recibe es un nombre de archivo en disco o una key
 // de R2, lo trata como un identificador opaco que después reenvía tal cual a las otras rutas.
-app.get('/api/uploads', requireLibraryAuth, async (req, res) => {
-  if (r2.isR2Enabled()) {
-    try {
-      const objects = await r2.listObjects();
-      const list = objects
-        .filter(o => VIDEO_EXTENSIONS.includes(path.extname(o.filename).toLowerCase()))
-        .map(o => ({ filename: o.filename, displayName: displayNameFor(o.filename), size: o.size, mtime: o.mtime }))
-        .sort((a, b) => b.mtime - a.mtime);
-      return res.json(list);
-    } catch (err) {
-      logger.error({ err }, 'Error listando la biblioteca en Cloudflare R2');
-      reportHttpError(err, req, '/api/uploads');
-      return res.status(502).json({ error: 'No se pudo listar la biblioteca de Cloudflare R2 (revisa credenciales/conexión).' });
-    }
+const isVideoFilename = (filename) => VIDEO_EXTENSIONS.includes(path.extname(filename).toLowerCase());
+
+async function listUploadedVideos(source) {
+  let files;
+  if (source === 'r2') {
+    files = (await r2.listObjects()).filter(({ filename }) => isVideoFilename(filename));
+  } else {
+    const entries = await fs.promises.readdir(UPLOAD_DIR, { withFileTypes: true });
+    files = await Promise.all(entries.filter((entry) => entry.isFile() && isVideoFilename(entry.name)).map(async ({ name }) => {
+      const stat = await fs.promises.stat(path.join(UPLOAD_DIR, name)).catch((err) => {
+        if (err.code !== 'ENOENT') throw err;
+      });
+      return stat && { filename: name, size: stat.size, mtime: stat.mtimeMs };
+    }));
   }
-  fs.readdir(UPLOAD_DIR, (err, files) => {
-    if (err) return res.status(500).json({ error: 'No se pudo leer la carpeta de uploads' });
-    const list = files
-      .filter(f => VIDEO_EXTENSIONS.includes(path.extname(f).toLowerCase()))
-      .map(f => {
-        const stat = fs.statSync(path.join(UPLOAD_DIR, f));
-        return { filename: f, displayName: displayNameFor(f), size: stat.size, mtime: stat.mtimeMs };
-      })
-      .sort((a, b) => b.mtime - a.mtime);
-    res.json(list);
-  });
+  return files.filter(Boolean).map(({ filename, size, mtime }) => ({ filename, displayName: displayNameFor(filename), size, mtime }))
+    .sort((a, b) => b.mtime - a.mtime);
+}
+
+app.get('/api/uploads', requireLibraryAuth, async (req, res) => {
+  try {
+    res.json(await listUploadedVideos(defaultVideoSource));
+  } catch (err) {
+    logger.error({ err }, 'Error listando la biblioteca');
+    reportHttpError(err, req, '/api/uploads');
+    if (defaultVideoSource === 'local') return res.status(500).json({ error: 'No se pudo leer la carpeta de uploads' });
+    res.status(502).json({ error: 'No se pudo listar la biblioteca de Cloudflare R2 (revisa credenciales/conexión).' });
+  }
 });
 
-app.delete('/api/uploads/:filename', requireLibraryAuth, async (req, res) => {
-  const { filename } = req.params;
-  try {
-    if (!(await isValidUploadReference(filename))) return res.status(400).json({ error: 'Ese archivo no existe' });
-  } catch (err) {
-    logger.error({ err, filename }, 'Error validando cinta antes de borrar (R2)');
-    reportHttpError(err, req, '/api/uploads/:filename');
-    return res.status(502).json({ error: 'No se pudo consultar Cloudflare R2 (revisa credenciales/conexión).' });
-  }
-  if (r2.isR2Enabled()) {
+app.get('/api/library', requireLibraryAuth, async (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
+  const uploadCatalog = async (source) => {
+    const items = (await listUploadedVideos(source)).map((item) => ({ ...item, source, availability: 'available' }));
+    return { items, status: defaultVideoSource === source || items.length ? 'available' : 'disabled' };
+  };
+  const sources = { local: () => uploadCatalog('local'), r2: () => r2.isR2Enabled() ? uploadCatalog('r2') : null,
+    drive: () => drive?.catalog(req.session?.userId) };
+  const providers = {};
+  const items = [];
+  let driveAccount;
+  await Promise.all(Object.entries(sources).map(async ([source, load]) => {
     try {
-      await r2.deleteObject(filename);
-      return res.json({ ok: true });
-    } catch (err) {
-      logger.error({ err, filename }, 'Error borrando de Cloudflare R2');
-      reportHttpError(err, req, '/api/uploads/:filename');
-      return res.status(502).json({ error: 'No se pudo borrar el archivo de Cloudflare R2.' });
+      const result = await load();
+      providers[source] = result?.status || 'disabled';
+      if (source === 'drive') driveAccount = result?.account;
+      if (result) items.push(...result.items);
+    } catch {
+      providers[source] = 'error';
     }
-  }
-  fs.unlink(path.join(UPLOAD_DIR, filename), (err) => {
-    if (err) return res.status(500).json({ error: 'No se pudo borrar el archivo' });
+  }));
+  res.json({ items: items.sort((a, b) => new Date(b.mtime) - new Date(a.mtime)), providers, driveAccount });
+});
+
+app.delete('/api/uploads/:filename', requireSameOrigin, requireLibraryAuth, async (req, res) => {
+  const { filename } = req.params;
+  const source = req.query.source ?? defaultVideoSource;
+  try {
+    if (!(await isValidUploadReference(filename, source))) return res.status(400).json({ error: 'Ese archivo no existe' });
+    await deleteExistingVideo(filename, source);
     res.json({ ok: true });
-  });
+  } catch (err) {
+    logger.error({ err, filename }, 'Error borrando cinta');
+    reportHttpError(err, req, '/api/uploads/:filename');
+    res.status(source === 'r2' ? 502 : 500).json({ error: 'No se pudo borrar el archivo.' });
+  }
 });
 
 // --- Cloudflare R2 — Fase 2: errores de subida como JSON, no como página HTML de Express --------
@@ -2224,7 +2430,7 @@ io.on('connection', (socket) => {
       if (currentRoom !== roomId) {
         socket.emit('room-error', 'Salí de la sala actual antes de entrar en otra.');
       } else {
-        socket.emit('room-data', { videoFile: room.videoFile, subtitleFile: room.subtitleFile, position: room.videoPosition });
+        emitRoomData(socket, roomId, room);
       }
       return;
     }
@@ -2255,7 +2461,7 @@ io.on('connection', (socket) => {
     // change-video/change-video-from-upload.
     if (!room.initialVideoAnnounced) {
       room.initialVideoAnnounced = true;
-      const loadedMsg = { system: true, avatarId: null, text: `🎬 Cinta cargada: ${videoDisplayName(room.videoFile)}` };
+      const loadedMsg = { system: true, avatarId: null, text: `🎬 Cinta cargada: ${roomVideoTitle(room)}` };
       pushChatHistory(room, loadedMsg);
       io.to(roomId).emit('chat-message', loadedMsg);
       roomStore.saveRoom(roomId, room); // fire-and-forget: no vale la pena bloquear el join por esto
@@ -2287,7 +2493,7 @@ io.on('connection', (socket) => {
       autoTransfer: settings.getSetting('HOST_AUTO_TRANSFER'),
       allowAnonymous: settings.getSetting('ALLOW_ANONYMOUS_ROOMS'),
     });
-    socket.emit('room-data', { videoFile: room.videoFile, subtitleFile: room.subtitleFile, position: room.videoPosition });
+    emitRoomData(socket, roomId, room);
     if (wasMuted) socket.emit('mute-status', { muted: true });
 
     io.to(roomId).emit('viewer-count', room.viewers);
@@ -2298,6 +2504,8 @@ io.on('connection', (socket) => {
   socket.on('sync', safeSocketHandler('sync', (data) => {
     if (!socket.isHost || !currentRoom) return;
     const room = rooms[currentRoom];
+    if (!room || (room.driveVideo && data?.videoVersion !== room.videoVersion)
+      || (data?.videoVersion !== undefined && data.videoVersion !== room.videoVersion)) return;
     // Guarda la última posición conocida (V18) para poder mandársela a quien se conecte después —
     // ver nota en makeRoom(). 'seek' no toca `paused` (solo cambia el minuto); 'play'/'pause' sí;
     // 'heartbeat' manda ambos datos juntos cada 4s como respaldo por si se perdió algún evento.
@@ -2320,8 +2528,13 @@ io.on('connection', (socket) => {
         roomStore.saveRoom(currentRoom, room); // fire-and-forget
       }
     }
-    socket.to(currentRoom).emit('sync', data);
+    socket.to(currentRoom).emit('sync', { ...data, videoVersion: room.videoVersion });
   }));
+
+  socket.on('drive-playback-retry', () => {
+    const room = rooms[currentRoom];
+    if (room?.driveVideo) drivePlayback.offer(socket, currentRoom, room);
+  });
 
   socket.on('chat-message', safeSocketHandler('chat-message', (payload) => {
     const room = rooms[currentRoom];
@@ -2423,6 +2636,7 @@ io.on('connection', (socket) => {
   }));
 
   socket.on('disconnect', safeSocketHandler('disconnect', () => {
+    drivePlayback.revokeSocket(socket.id);
     const roomId = currentRoom;
     currentRoom = null;
     const room = rooms[roomId];

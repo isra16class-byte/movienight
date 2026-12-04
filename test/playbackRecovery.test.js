@@ -10,20 +10,21 @@ const end = source.indexOf('// --- Fin de recuperación de reproducción', start
 const syncStart = source.indexOf('// --- Sincronización (solo se emite si soy host) ---');
 const syncEnd = source.indexOf('// El host manda su posición', syncStart);
 const dataStart = source.indexOf('// --- Posición inicial de la cinta ---');
-const dataEnd = source.indexOf('\n});', dataStart) + 4;
+const dataEnd = source.indexOf('// --- Fin de carga de cinta ---', dataStart);
 assert.ok(start >= 0 && end > start && syncStart >= 0 && syncEnd > syncStart && dataEnd > dataStart);
 
 // Código real; DOM, media y sockets simulados. No equivale a probar autoplay en navegador.
-function fixture({ host = false } = {}) {
+function fixture({ host = false, exchange } = {}) {
   const state = { plays: 0, emitted: [], now: 0, behavior: () => Promise.resolve() };
   const events = new Map();
   const handlers = {};
   const elements = {
     playbackNotice: { hidden: true }, playbackNoticeText: { textContent: '' },
-    resumePlaybackBtn: { addEventListener: (_type, handler) => { state.resume = handler; } },
+    resumePlaybackBtn: { addEventListener: (_type, handler) => { state.resume = handler; } }, retryVideoBtn: { addEventListener() {} },
   };
   const player = {
     paused: true, currentTime: 0, playbackRate: 1, src: 'video-a.mp4',
+    load() {}, removeAttribute() { player.src = ''; },
     addEventListener: (event, handler, options) => {
       if (!events.has(event)) events.set(event, []);
       events.get(event).push({ handler, once: options?.once });
@@ -51,8 +52,9 @@ function fixture({ host = false } = {}) {
     player, isHost: host, ignoreSync: false, lastKnownTime: 0,
     performance: { now: () => state.now },
     document: { getElementById: id => elements[id] },
-    socket: { on: (event, handler) => { handlers[event] = handler; }, emit: (...args) => state.emitted.push(args) },
-    setTimeout: () => 0, updateSubtitleTrack: () => {}, playPauseBtn: {},
+    socket: { id: 'socket-1', connected: true, on: (event, handler) => { handlers[event] = handler; }, emit: (...args) => state.emitted.push(args) },
+    roomId: 'abcdef', AbortController, fetch: exchange,
+    setTimeout: () => 0, clearTimeout() {}, updateSubtitleTrack: () => {}, playPauseBtn: {},
   });
   vm.runInContext(source.slice(start, end) + source.slice(syncStart, syncEnd) + source.slice(dataStart, dataEnd), context);
   const hostButton = source.match(/^playPauseBtn\.onclick = .*;$/m)[0];
@@ -60,6 +62,8 @@ function fixture({ host = false } = {}) {
   return {
     state, player, elements, fire,
     sync: data => handlers.sync(data), data: data => handlers['room-data'](data),
+    change: data => handlers['video-changed'](data), offer: data => handlers['drive-playback-offer'](data),
+    disconnect: () => handlers.disconnect(),
     reset: () => vm.runInContext('resetPlaybackRecovery()', context),
     hostClick: () => context.playPauseBtn.onclick(),
   };
@@ -295,4 +299,38 @@ test('autoplay: todos los caminos de play usan la captura y el botón tiene nomb
   assert.match(html, /id="playbackNotice" hidden/);
   assert.match(html, /id="resumePlaybackBtn">▶ Reanudar video<\/button>/);
   assert.match(html, /id="playbackNoticeText" role="status" aria-live="polite"/);
+});
+
+test('Drive aplica el último estado tras reconectar sin publicar cambios de recuperación', async () => {
+  const f = fixture({ host: true, exchange: async () => ({ ok: true, async json() { return { url: 'media-drive', videoVersion: 2 }; } }) });
+  f.data({ source: 'drive', videoVersion: 2, position: { time: 18, paused: true } });
+  await f.offer({ socketId: 'socket-1', ticket: 'first', videoVersion: 2 });
+  f.fire('loadedmetadata');
+  assert.equal(f.player.currentTime, 18);
+  f.disconnect();
+  assert.equal(f.player.src, '');
+  assert.match(f.elements.playbackNoticeText.textContent, /Reconectando/);
+  f.data({ source: 'drive', videoVersion: 2, position: { time: 20, paused: true } });
+  f.sync({ type: 'play', time: 24, videoVersion: 2 });
+  await f.offer({ socketId: 'socket-1', ticket: 'second', videoVersion: 2 });
+  f.fire('loadedmetadata');
+  await settle();
+  assert.equal(f.player.currentTime, 24);
+  assert.equal(f.player.paused, false);
+  assert.deepEqual(f.state.emitted, []);
+});
+
+test('una respuesta Drive atrasada no reemplaza una cinta más nueva ni aplica su posición', async () => {
+  const pending = deferred();
+  const f = fixture({ exchange: () => pending.promise });
+  f.data({ source: 'drive', videoVersion: 4, position: { time: 40, paused: false } });
+  const offer = f.offer({ socketId: 'socket-1', ticket: 'viejo', videoVersion: 4 });
+  f.change({ videoFile: 'nueva-r2.mp4', videoVersion: 5 });
+  f.sync({ type: 'play', time: 30, videoVersion: 4 });
+  pending.resolve({ ok: true, async json() { return { url: 'vieja-drive', videoVersion: 4 }; } });
+  await offer;
+  f.fire('loadedmetadata');
+  assert.equal(f.player.src, 'nueva-r2.mp4');
+  assert.equal(f.player.currentTime, 0);
+  assert.equal(f.player.paused, true);
 });

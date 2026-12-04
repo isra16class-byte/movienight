@@ -14,6 +14,7 @@ const start = source.indexOf("  socket.on('join-room', safeSocketHandler(");
 const end = source.indexOf('\n  }));', start);
 assert.ok(start >= 0 && end > start);
 const handlerSource = source.slice(start, end + '\n  }));'.length);
+const dataHelpers = source.slice(source.indexOf('function roomVideoPayload('), source.indexOf('async function commitVideoChange('));
 assert.match(handlerSource, /broadcastViewerList\(roomId\)/);
 const goodPassword = crypto.randomBytes(24).toString('hex');
 const badPassword = crypto.randomBytes(24).toString('hex');
@@ -31,6 +32,7 @@ async function fixture({ requireAccount = false } = {}) {
     videoFile: '/uploads/fixture.mp4', videoPosition: { time: 0, paused: true },
   };
   const events = [];
+  const offered = [];
   let handler;
   let connection = 0;
   const socket = {
@@ -41,7 +43,7 @@ async function fixture({ requireAccount = false } = {}) {
   // Cada petición representa una conexión nueva; el contador por IP+sala y la sesión se comparten.
   // Una conexión ya admitida no se reutiliza artificialmente para entrar después en otra sala/IP.
   function connectAttempt() {
-    vm.runInNewContext('let currentRoom = null;\n' + handlerSource, {
+    vm.runInNewContext('let currentRoom = null;\n' + dataHelpers + handlerSource, {
       socket: { ...socket, id: 'qa-socket-' + ++connection }, rooms, accessPolicy, rateLimitKeyFromIp, roomJoinAuthLimiter: limiter,
       safeSocketHandler: (_name, fn) => fn,
       settings: { getSetting: (key) => key === 'REQUIRE_ACCOUNT_TO_JOIN' && requireAccount },
@@ -51,13 +53,14 @@ async function fixture({ requireAccount = false } = {}) {
       roomStore: { saveRoom: () => { state.saved++; } },
       getSocketAvatarId: async () => null,
       pushChatHistory: (room, message) => room.chatHistory.push(message),
-      videoDisplayName: (file) => file,
+      roomVideoTitle: (room) => room.videoFile,
       io: { to: () => ({ emit() {} }) },
+      drivePlayback: { offer: (socket, roomId, room) => offered.push({ user: socket.request.session.userId, roomId, version: room.videoVersion }) },
       assignHostOnJoin: () => { state.assigned++; }, broadcastViewerList() {}, roomHasConnectedUser: () => false, clearTimeout,
     });
   }
   return {
-    state, rooms, socket, limiter,
+    state, rooms, socket, limiter, offered,
     async join(fields = {}) {
       events.length = 0;
       connectAttempt();
@@ -68,6 +71,24 @@ async function fixture({ requireAccount = false } = {}) {
     },
   };
 }
+
+test('sala Drive: solo un invitado admitido recibe acceso a la versión, con la contraseña de MovieNight', async () => {
+  const f = await fixture();
+  f.rooms.abc123.driveVideo = { id: 'fixture-drive', revision: 'first' };
+  f.rooms.abc123.videoVersion = 8;
+  assert.equal((await f.join())[2].code, 'ROOM_PASSWORD_REQUIRED');
+  assert.equal((await f.join({ password: badPassword }))[0], 'room-error');
+  assert.deepEqual(f.offered, []);
+  const [, data] = await f.join({ password: goodPassword });
+  assert.equal(data.source, 'drive');
+  assert.equal(data.videoVersion, 8);
+  assert.equal(data.driveVideo, undefined);
+  assert.deepEqual(f.offered, [{ user: undefined, roomId: 'abc123', version: 8 }]);
+  const accountRequired = await fixture({ requireAccount: true });
+  accountRequired.rooms.abc123.driveVideo = f.rooms.abc123.driveVideo;
+  assert.equal((await accountRequired.join({ password: goodPassword }))[2].code, 'ACCOUNT_REQUIRED');
+  assert.deepEqual(accountRequired.offered, []);
+});
 
 test('sala: contraseña omitida, null o vacía no consume intentos ni permite entrar', async () => {
   const f = await fixture();

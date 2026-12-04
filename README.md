@@ -243,6 +243,22 @@ mayor del lado del cliente y queda pendiente para más adelante si este límite 
 El tiempo que queda válida la URL de subida es configurable con `R2_PRESIGN_EXPIRES_SECONDS` en tu
 `.env` (default: 6 horas — pensado para que alcance incluso con una conexión de subida lenta).
 
+## Mi Drive en el piloto local
+
+La biblioteca reúne cintas de Cloudflare R2, Mi Drive y disco local. Para activar la importación en un entorno de prueba, usa PostgreSQL y un proyecto de Google Cloud con Drive API y Google Picker API habilitadas. Cada persona conecta Google desde su cuenta de MovieNight.
+
+1. Crea un cliente OAuth web. En el piloto `movienight-drive-piloto`, registra el origen `http://localhost:3001` y la URI exacta `http://localhost:3001/admin/drive/callback`. Para HTTP local usa `SESSION_COOKIE_INSECURE=1`. Agrega las cuentas de Google que probarán la integración como usuarias de prueba si el consentimiento está en modo Testing.
+2. Crea una API key restringida a Google Picker API y a los referentes de tu sitio y `https://docs.google.com/*`. Copia las variables `GOOGLE_DRIVE_*` de `.env.example`. Genera la clave de cifrado de instalación con `node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"` y guárdala en `GOOGLE_DRIVE_TOKEN_KEY`.
+3. Activa `GOOGLE_DRIVE_ENABLED=1` en el piloto. Inicia sesión en MovieNight, abre **Mi Drive** en la biblioteca y conecta Google. Usa **Agregar MP4** para elegir un video existente. Puedes usar la cinta en una sala con contraseña opcional o cambiar la cinta de una sala propia.
+
+Cada catálogo pertenece a su cuenta de MovieNight. Los invitados admitidos pueden ver la cinta elegida para su sala y el archivo sigue privado en Google Drive. **Desconectar** borra la credencial guardada por MovieNight y corta el acceso de reproducción de esas salas. Volver a conectar la misma cuenta conserva el catálogo. La revocación del consentimiento desde Google se aplica a la cuenta de Google en todo el proyecto OAuth. En modo Testing, el permiso puede vencer. Conserva la clave de cifrado para poder restablecer las conexiones al reiniciar. [Configurar Google Picker](https://developers.google.com/workspace/drive/picker/guides/web-picker-sample) · [Revocación y vigencia de OAuth](https://developers.google.com/identity/protocols/oauth2/web-server#tokenrevoke)
+
+La migración conserva la conexión y los IDs del catálogo compartido para las salas de Drive ya guardadas. Esas salas dependen de la vigencia del permiso anterior. Para usar una cinta del piloto en una sala nueva, la persona que tenga acceso al archivo debe elegirlo desde su propia cuenta en Mi Drive.
+
+Las pruebas de Drive usan dobles de Google. Para ejecutar también la prueba de migración en PostgreSQL, apunta `MOVIENIGHT_TEST_DB_URL` a una base desechable y ejecuta `node --test test/drive.test.js`.
+
+Los resultados del piloto y los pasos para verificar dos conexiones reales están en el [plan de Google Drive](docs/PLAN-GOOGLE-DRIVE.md#validación-en-el-piloto-local).
+
 ## Headers de seguridad y CORS (Fase 2.4 del plan de producción)
 
 El server manda un set estándar de headers de seguridad HTTP (vía [`helmet`](https://www.npmjs.com/package/helmet)), sin necesitar ninguna variable de entorno para que esto ande:

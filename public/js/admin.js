@@ -11,6 +11,7 @@ function mnDialog({ title, message = '', showInput = false, inputType = 'text', 
     const errorEl = document.getElementById('mnModalError');
     const okBtn = document.getElementById('mnModalOk');
     const cancelBtn = document.getElementById('mnModalCancel');
+    const previousFocus = document.activeElement;
 
     titleEl.textContent = title;
     messageEl.textContent = message;
@@ -27,26 +28,33 @@ function mnDialog({ title, message = '', showInput = false, inputType = 'text', 
     if (mnModalHideTimer) { clearTimeout(mnModalHideTimer); mnModalHideTimer = null; }
     overlay.hidden = false;
     requestAnimationFrame(() => overlay.classList.add('is-visible'));
-    setTimeout(() => (showInput ? input : okBtn).focus(), 30);
+    const focusTimer = setTimeout(() => (showInput ? input : okBtn).focus(), 30);
 
     function close(result) {
+      clearTimeout(focusTimer);
       overlay.classList.remove('is-visible');
       mnModalHideTimer = setTimeout(() => { overlay.hidden = true; mnModalHideTimer = null; }, 150);
       okBtn.removeEventListener('click', onOk);
       cancelBtn.removeEventListener('click', onCancel);
-      input.removeEventListener('keydown', onKeydown);
+      overlay.removeEventListener('keydown', onKeydown);
+      if (previousFocus && !overlay.contains(previousFocus)) previousFocus.focus();
       resolve(result);
     }
     function onOk() { close(showInput ? input.value : true); }
     function onCancel() { close(showInput ? null : false); }
     function onKeydown(e) {
-      if (e.key === 'Enter') { e.preventDefault(); onOk(); }
+      if (e.key === 'Enter' && e.target === input) { e.preventDefault(); onOk(); }
       else if (e.key === 'Escape' && showCancel) onCancel();
+      else if (e.key === 'Tab') {
+        const first = showInput ? input : showCancel ? cancelBtn : okBtn;
+        if (e.shiftKey && e.target === first) { e.preventDefault(); okBtn.focus(); }
+        if (!e.shiftKey && e.target === okBtn) { e.preventDefault(); first.focus(); }
+      }
     }
 
     okBtn.addEventListener('click', onOk);
     cancelBtn.addEventListener('click', onCancel);
-    input.addEventListener('keydown', onKeydown);
+    overlay.addEventListener('keydown', onKeydown);
   });
 }
 function mnAlert(message, title = 'MovieNight') {

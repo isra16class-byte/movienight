@@ -314,6 +314,82 @@ body::after {
 .tape-item-actions button.delete-btn { border-color: var(--pink); color: var(--pink); }
 .tape-item-actions button.delete-btn:hover { background: var(--pink); color: #1a0310; }
 
+.catalog-toolbar, .catalog-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.catalog-toolbar { justify-content: space-between; }
+
+/* El selector de Google inserta el diálogo en body. Estas reglas dan altura a su iframe
+   y mantienen el selector dentro de la ventana con nuestra política de estilos. */
+body > .picker-dialog-bg {
+  position: fixed;
+  inset: 0;
+  width: 100% !important;
+  height: 100% !important;
+  border: 0;
+  background: rgb(23 11 39 / 72%);
+  z-index: 110;
+}
+body > iframe.picker-dialog-bg { opacity: 0; pointer-events: none; }
+body > .picker-dialog {
+  position: fixed;
+  inset: 12px !important;
+  width: min(calc(100% - 24px), 900px);
+  height: min(calc(100dvh - 24px), 620px);
+  margin: auto;
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  z-index: 111;
+}
+.picker-dialog > .picker-dialog-content,
+.picker-dialog .picker-frame,
+.picker-dialog .picker-dialog-frame {
+  display: block;
+  width: 100% !important;
+  height: 100% !important;
+  border: 0;
+}
+.catalog-actions[hidden], .catalog-btn[hidden], .my-drive[hidden] { display: none; }
+.my-drive {
+  margin: 12px 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+}
+.my-drive h2 { color: var(--cyan); font-size: 16px; margin: 0; }
+.catalog-notices, .my-drive p {
+  color: var(--text-muted);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.catalog-notices p:not(:empty), .catalog-notices button:not([hidden]), .my-drive p:not(:empty) { margin: 8px 0; }
+.catalog-btn {
+  min-height: 44px;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+.catalog-btn[aria-pressed="true"], #connectDrive, #addDrive { border-color: var(--cyan); color: var(--cyan); }
+.catalog-btn:disabled { opacity: .6; cursor: default; }
+.catalog-btn:focus-visible, .tape-item:focus, .tape-item-actions button:focus-visible {
+  outline: 2px solid var(--cyan);
+  outline-offset: 2px;
+}
+@media (min-width: 640px) {
+  .catalog-toolbar .catalog-btn { padding-inline: 6px; font-size: 13px; }
+}
+#tapeList .tape-item-name { white-space: normal; overflow-wrap: anywhere; }
+#tapeList .tape-item-actions button { min-height: 44px; }
+#playbackNotice button[hidden] { display: none; }
+
 .library-empty, .library-loading {
   text-align: center;
   color: var(--text-muted);
@@ -323,6 +399,9 @@ body::after {
 }
 
 @media (max-width: 480px) {
+  .catalog-toolbar { flex-direction: column; align-items: stretch; }
+  #tapeList .tape-item { display: grid; grid-template-columns: auto minmax(0, 1fr); }
+  #tapeList .tape-item-actions { grid-column: 2; flex-wrap: wrap; }
   /* El padding-top base (46px) deja lugar al contador REC (arriba a la derecha, position:absolute);
      achicarlo con clamp() en vez de dejarlo fijo libera más alto en pantallas bajas sin llegar a
      superponerse con el contador (que mide ~34px desde arriba). */

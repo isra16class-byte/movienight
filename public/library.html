@@ -39,7 +39,7 @@
     <a href="/" class="back-link" id="backLink">◂ Volver</a>
     <p class="eyebrow-osd">▸ REWIND · PLAY · REC ◂</p>
     <h1 class="marquee-title marquee-title-library" id="libTitle">BIBLIOTECA DE CINTAS</h1>
-    <p class="tagline" id="libTagline">Videos ya subidos en este servidor. Usa uno para crear una sala sin volver a subirlo.</p>
+    <p class="tagline" id="libTagline">Elige una cinta para crear una sala.</p>
 
     <div class="new-upload hidden-by-default" id="newUploadWrap">
       <label class="tape-slot tracking-glitch" for="newTapeFile">
@@ -51,7 +51,26 @@
       <div id="newTapeStatus" class="status-line"></div>
     </div>
 
-    <ul class="tape-list" id="tapeList">
+    <section class="my-drive" id="myDrive" aria-labelledby="myDriveTitle" hidden>
+      <h2 id="myDriveTitle">Mi Drive</h2>
+      <p id="driveConnectionStatus" role="status"></p>
+      <div class="catalog-actions">
+        <button class="catalog-btn" type="button" id="signInDrive" hidden>Iniciar sesión</button>
+        <button class="catalog-btn" type="button" id="connectDrive" hidden>Conectar Google Drive</button>
+        <button class="catalog-btn" type="button" id="addDrive" hidden>Agregar MP4</button>
+        <button class="catalog-btn" type="button" id="disconnectDrive" hidden>Desconectar</button>
+        <button class="catalog-btn" type="button" id="replaceDrive" hidden>Cambiar cuenta de Google</button>
+      </div>
+      <p id="driveImportStatus" role="status"></p>
+    </section>
+    <div class="catalog-toolbar">
+      <div class="catalog-actions" id="catalogFilters" role="group" aria-label="Filtrar por origen" hidden></div>
+    </div>
+    <div class="catalog-notices">
+      <p id="catalogStatus" role="status" aria-live="polite"></p>
+      <button class="catalog-btn" type="button" id="retryCatalog" hidden>Actualizar biblioteca</button>
+    </div>
+    <ul class="tape-list" id="tapeList" aria-busy="true">
       <li class="library-loading">Cargando cintas...</li>
     </ul>
   </main>
@@ -59,7 +78,7 @@
 
 <!-- Modal genérico: reemplaza prompt()/confirm()/alert() nativos (ver mnDialog en el script) -->
 <div class="mn-modal-overlay" id="mnModalOverlay" hidden>
-  <div class="mn-modal" role="dialog" aria-modal="true" aria-labelledby="mnModalTitle">
+  <div class="mn-modal" role="dialog" aria-modal="true" aria-labelledby="mnModalTitle" aria-describedby="mnModalMessage">
     <p class="mn-modal-title" id="mnModalTitle"></p>
     <p class="mn-modal-message" id="mnModalMessage" hidden></p>
     <input class="mn-modal-input" id="mnModalInput" hidden autocomplete="off">

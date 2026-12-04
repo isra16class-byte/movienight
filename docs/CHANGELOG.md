@@ -1,5 +1,12 @@
 # 📝 Changelog (activo) — MovieNight
 
+## 2026-12-04 — Mi Drive por usuario
+
+- El videoclub permite conectar, importar, quitar y volver a conectar Google Drive por cuenta. La selección de una cinta privada explica el acceso de invitados antes de confirmar.
+- Cada catálogo se resuelve por dueño. La admisión de MovieNight habilita reproducción temporal para la cinta y versión de cada sala. Desconectar corta las transferencias de esa conexión.
+- La migración conserva la conexión compartida para las salas guardadas del piloto, con su catálogo fuera de Mi Drive. Se agregó una prueba con PostgreSQL desechable y dobles de Google para dos cuentas.
+- El piloto local confirmó reproducción privada completa y cambio de cinta con la primera cuenta. Dos cuentas de MovieNight vinculadas a cuentas distintas de Google verificaron el aislamiento de catálogos, la reproducción para invitados admitidos, la desconexión independiente y la recuperación del catálogo al reconectar. [Validación del piloto](PLAN-GOOGLE-DRIVE.md#validación-en-el-piloto-local)
+
 ## 2026-12-04 — Confianza en proxies y recuperación de contraseña
 
 - Compose publica MovieNight solo en `127.0.0.1`. HTTP y Socket.IO toman la IP de la conexión salvo que el proxy inmediato esté en una lista explícita. Solo la lista de conectores Cloudflare permite `CF-Connecting-IP`.

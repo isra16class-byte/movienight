@@ -190,6 +190,7 @@ let lastKnownTime = 0;
 const playbackNotice = document.getElementById('playbackNotice');
 const playbackNoticeText = document.getElementById('playbackNoticeText');
 const resumePlaybackBtn = document.getElementById('resumePlaybackBtn');
+const retryVideoBtn = document.getElementById('retryVideoBtn');
 let wantsPlayback = false;
 let playbackRevision = 0;
 let playbackBlocked = false;
@@ -213,13 +214,13 @@ function resetPlaybackRecovery() {
 
 async function tryPlayback(fromGesture = false) {
   if (!wantsPlayback || (playbackBlocked && !fromGesture) || pendingPlayback) return;
-  const attempt = { revision: playbackRevision };
+  const attempt = { revision: playbackRevision, source: player.src };
   pendingPlayback = attempt;
   try {
     // Antes del primer await: conserva la interacción real del click.
     await player.play();
     if (attempt.revision !== playbackRevision) {
-      if (!wantsPlayback) player.pause();
+      if (!wantsPlayback && player.src === attempt.source) player.pause();
       return;
     }
     playbackBlocked = false;
@@ -227,6 +228,7 @@ async function tryPlayback(fromGesture = false) {
   } catch (err) {
     if (attempt.revision !== playbackRevision || !wantsPlayback || err?.name === 'AbortError') return;
     playbackBlocked = true;
+    resumePlaybackBtn.hidden = false;
     playbackNoticeText.textContent = err?.name === 'NotAllowedError'
       ? 'Tu navegador pausó la reproducción. Tocá «Reanudar video» para seguir.'
       : 'No se pudo reproducir el video. Tocá «Reanudar video» para reintentar.';
@@ -418,66 +420,169 @@ socket.on('room-error', async (msg, meta) => {
   location.href = '/';
 });
 
-// V18 — fix del reinicio a minuto 0: ver nota en server.js (makeRoom/videoPosition) para la causa
-// completa. Acá, la clave es reusar la MISMA condición que ya decidía si hay que (re)cargar el
-// <video> (`player.src.indexOf(videoFile) === -1`): eso es true únicamente en una carga fresca de
-// la página (primer join, o volver a entrar después de haber salido) — nunca en una reconexión de
-// socket mientras la pestaña sigue abierta (ej. un tropiezo de wifi de un segundo), porque en ese
-// caso el <video> nunca se destruyó y ya sigue reproduciendo desde el minuto correcto por su cuenta;
-// forzar un seek ahí de nuevo solo metería un salto innecesario. Por eso el seek a `position` vive
-// adentro del mismo `if`, no en un listener aparte.
 // --- Posición inicial de la cinta ---
 let initialPositionListener = null;
 let pendingInitialPosition = null;
+let videoVersion;
+let videoSource;
+let exchangeRequest;
+let exchangeTicket;
+let driveLoading = false;
+let driveError = false;
+let driveRecovering = false;
+let driveLoadTimer;
+
 function clearInitialPosition() {
   if (initialPositionListener) player.removeEventListener('loadedmetadata', initialPositionListener);
   initialPositionListener = null;
   pendingInitialPosition = null;
 }
-socket.on('room-data', ({ videoFile, subtitleFile, position }) => {
-  if (player.src.indexOf(videoFile) === -1) {
+
+function applyVideoUrl(url, position) {
+  const version = videoVersion;
+  clearInitialPosition();
+  pendingInitialPosition = position || { time: 0, paused: true };
+  rememberPlaybackPosition(pendingInitialPosition.time, pendingInitialPosition.paused);
+  ignoreSync = true;
+  player.pause();
+  player.playbackRate = 1;
+  const applyInitialPosition = () => {
+    if (initialPositionListener !== applyInitialPosition || videoVersion !== version || (player.currentSrc && player.currentSrc !== player.src)) return;
+    const latestPosition = pendingInitialPosition;
     clearInitialPosition();
+    clearTimeout(driveLoadTimer);
+    driveLoading = false;
+    driveError = false;
+    playbackNotice.hidden = true;
+    resumePlaybackBtn.hidden = false;
+    retryVideoBtn.hidden = true;
+    ignoreSync = true;
+    const time = Number.isFinite(player.duration) ? Math.min(latestPosition.time, player.duration) : latestPosition.time;
+    player.currentTime = Math.max(0, time);
+    lastKnownTime = player.currentTime;
+    driveRecovering = videoSource === 'drive' && !latestPosition.paused;
+    setPlaybackIntent(!latestPosition.paused);
+    setTimeout(() => { if (videoVersion === version) ignoreSync = false; }, 300);
+  };
+  initialPositionListener = applyInitialPosition;
+  player.addEventListener('loadedmetadata', applyInitialPosition);
+  player.src = url;
+}
+
+function showDriveNotice(message, canRetry) {
+  playbackNoticeText.textContent = message;
+  resumePlaybackBtn.hidden = true;
+  retryVideoBtn.hidden = !canRetry;
+  playbackNotice.hidden = false;
+}
+
+function playbackPosition() {
+  return pendingInitialPosition || (remotePlaybackPosition && { time: remotePlaybackPosition.time, paused: remotePlaybackPosition.paused })
+    || { time: lastKnownTime, paused: true };
+}
+
+function cancelDriveLoad() {
+  clearTimeout(driveLoadTimer);
+  exchangeRequest?.abort();
+  exchangeRequest = null;
+  exchangeTicket = null;
+}
+
+function showDriveError(reason) {
+  if (videoSource !== 'drive') return;
+  const position = playbackPosition();
+  cancelDriveLoad();
+  clearInitialPosition();
+  pendingInitialPosition = position;
+  driveLoading = false;
+  driveError = true;
+  driveRecovering = false;
+  ignoreSync = true;
+  wantsPlayback = false;
+  playbackRevision++;
+  pendingPlayback = null;
+  const messages = { changed: 'El archivo cambió en Drive. El propietario puede cambiar de cinta.',
+    unavailable: 'La fuente del video no está disponible.', format: 'Este navegador no pudo reproducir el video. Prueba con un MP4 con H.264 y AAC.',
+    temporary: 'No se pudo cargar el video.' };
+  showDriveNotice(messages[reason] || messages.temporary, true);
+  player.pause();
+}
+
+function beginDriveLoad(position, message, expectOffer = true) {
+  cancelDriveLoad();
+  clearInitialPosition();
+  resetPlaybackRecovery();
+  pendingInitialPosition = position;
+  driveLoading = true;
+  driveError = false;
+  driveRecovering = false;
+  ignoreSync = true;
+  showDriveNotice(message, false);
+  player.pause();
+  player.removeAttribute('src');
+  player.load();
+  if (expectOffer) driveLoadTimer = setTimeout(() => showDriveError('temporary'), 20_000);
+}
+
+function selectRoomVideo({ videoFile, source, videoVersion: version, position }, force = false) {
+  const changed = force || videoVersion !== version || videoSource !== source;
+  videoVersion = version;
+  videoSource = source;
+  if (source === 'drive') {
+    if (changed || !exchangeTicket) beginDriveLoad(position, 'Cargando video…');
+    else if (pendingInitialPosition && position) pendingInitialPosition = position;
+    return;
+  }
+  cancelDriveLoad();
+  driveLoading = driveError = driveRecovering = false;
+  if (videoFile && (changed || player.src.indexOf(videoFile) === -1)) {
     resetPlaybackRecovery();
-    player.src = videoFile;
-    if (position) {
-      rememberPlaybackPosition(position.time, position.paused);
-      pendingInitialPosition = position;
-      const expectedSource = player.src;
-      const applyInitialPosition = () => {
-        if (initialPositionListener !== applyInitialPosition || player.src !== expectedSource) return;
-        const latestPosition = pendingInitialPosition;
-        clearInitialPosition();
-        ignoreSync = true;
-        player.currentTime = latestPosition.time;
-        setPlaybackIntent(!latestPosition.paused);
-        lastKnownTime = latestPosition.time;
-        setTimeout(() => ignoreSync = false, 300);
-      };
-      initialPositionListener = applyInitialPosition;
-      player.addEventListener('loadedmetadata', applyInitialPosition, { once: true });
-    }
+    applyVideoUrl(videoFile, position);
   } else if (initialPositionListener && position) {
     rememberPlaybackPosition(position.time, position.paused);
     pendingInitialPosition = position;
   }
-  updateSubtitleTrack(subtitleFile);
-});
+}
 
-// El host cambió la cinta desde la biblioteca o subiendo un archivo nuevo (change-video /
-// change-video-from-upload en server.js). El host se entera porque esa acción lo manda y trae de
-// vuelta a /room/:id (recarga completa, ve el video nuevo vía 'room-data' al reconectar), pero
-// hasta V10 nadie más escuchaba este evento del lado del cliente: el servidor lo emitía a toda la
-// sala, pero los invitados, que nunca navegan a ningún lado, se quedaban con el <video> apuntando al
-// archivo viejo. Sin este listener, "cambiar cinta" solo cambiaba la película para el host.
-socket.on('video-changed', ({ videoFile }) => {
-  ignoreSync = true;
-  player.pause();
-  player.removeAttribute('src');
-  player.src = videoFile;
-  player.load();
-  lastKnownTime = 0;
-  setTimeout(() => ignoreSync = false, 300);
+socket.on('room-data', (data) => {
+  selectRoomVideo(data);
+  updateSubtitleTrack(data.subtitleFile);
 });
+socket.on('video-changed', (data) => selectRoomVideo({ ...data, position: { time: 0, paused: true } }, true));
+socket.on('disconnect', () => {
+  if (videoSource === 'drive') beginDriveLoad(playbackPosition(), 'Reconectando…', false);
+});
+socket.on('drive-playback-offer', async ({ socketId, ticket, videoVersion: version }) => {
+  if (videoSource !== 'drive' || videoVersion !== version || socket.id !== socketId || exchangeTicket === ticket) return;
+  exchangeRequest?.abort();
+  const request = new AbortController();
+  exchangeRequest = request;
+  exchangeTicket = ticket;
+  try {
+    const res = await fetch(`/api/room/${roomId}/playback`, { method: 'POST', signal: request.signal,
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ socketId, ticket }) });
+    if (!res.ok) throw new Error('Acceso de reproducción vencido.');
+    const data = await res.json();
+    if (exchangeRequest !== request || socket.id !== socketId || version !== videoVersion || data.videoVersion !== version) return;
+    applyVideoUrl(data.url, playbackPosition());
+  } catch {
+    if (exchangeRequest === request) showDriveError('temporary');
+  }
+});
+socket.on('drive-playback-error', ({ videoVersion: version, reason }) => {
+  if (version === videoVersion) showDriveError(reason);
+});
+retryVideoBtn.addEventListener('click', () => {
+  beginDriveLoad(playbackPosition(), socket.connected ? 'Cargando video…' : 'Reconectando…', socket.connected);
+  if (socket.connected) socket.emit('drive-playback-retry');
+});
+player.addEventListener('error', () => {
+  if (videoSource === 'drive' && player.error && !driveError) showDriveError(player.error.code === 4 ? 'format' : 'temporary');
+});
+player.addEventListener('playing', () => {
+  if (videoSource === 'drive') driveRecovering = false;
+});
+// --- Fin de carga de cinta ---
 
 function updateSubtitleTrack(subtitleFile) {
   const existing = document.getElementById('subsTrack');
@@ -562,15 +667,26 @@ document.querySelectorAll('.tabs button').forEach(btn => {
 });
 
 // --- Sincronización (solo se emite si soy host) ---
-player.addEventListener('play', () => { if (isHost && !ignoreSync) socket.emit('sync', { type: 'play', time: player.currentTime }); });
-player.addEventListener('pause', () => { if (isHost && !ignoreSync) socket.emit('sync', { type: 'pause', time: player.currentTime }); });
-player.addEventListener('seeked', () => { if (isHost && !ignoreSync) socket.emit('sync', { type: 'seek', time: player.currentTime }); });
+function sendPlaybackSync(type) {
+  if (!isHost || ignoreSync || driveLoading || driveError || driveRecovering) return;
+  const { currentTime: time, paused } = player;
+  if (videoSource === 'drive') rememberPlaybackPosition(time, paused);
+  socket.emit('sync', { type, time, paused, videoVersion });
+}
+player.addEventListener('play', () => sendPlaybackSync('play'));
+player.addEventListener('pause', () => sendPlaybackSync('pause'));
+player.addEventListener('seeked', () => sendPlaybackSync('seek'));
 
 socket.on('sync', (data) => {
+  if (data.videoVersion !== undefined && data.videoVersion !== videoVersion) return;
   const paused = data.type === 'heartbeat' ? data.paused
     : data.type === 'pause' ? true : data.type === 'play' ? false
     : remotePlaybackPosition?.paused ?? !wantsPlayback;
   rememberPlaybackPosition(data.time, paused);
+  if (initialPositionListener || (videoSource === 'drive' && (driveLoading || driveError))) {
+    pendingInitialPosition = { time: data.time, paused };
+    return;
+  }
   // Una orden más reciente gana a la posición que llegó al entrar a la sala.
   // Seek actualiza el tiempo, conservando el estado hasta un play/pause/heartbeat.
   if (data.type === 'seek' && pendingInitialPosition) {
@@ -615,9 +731,7 @@ socket.on('sync', (data) => {
 });
 
 // El host manda su posición cada 4s para corregir cualquier desvío
-setInterval(() => {
-  if (isHost) socket.emit('sync', { type: 'heartbeat', time: player.currentTime, paused: player.paused });
-}, 4000);
+setInterval(() => sendPlaybackSync('heartbeat'), 4000);
 
 // Bloquea cualquier intento de adelantar/atrasar manual en los no-host
 player.addEventListener('timeupdate', () => {
@@ -667,7 +781,7 @@ function formatTime(sec) {
 // teclado nativos que el navegador todavía dispara aunque controls esté en false, etc.).
 player.addEventListener('play', () => { playPauseIcon.textContent = '❚❚'; });
 player.addEventListener('pause', () => { playPauseIcon.textContent = '▶'; });
-playPauseBtn.onclick = () => { setPlaybackIntent(player.paused, true); };
+playPauseBtn.onclick = () => { if (!driveLoading && !driveError) setPlaybackIntent(player.paused, true); };
 
 // Arrastre de la barra de progreso: mientras se arrastra (mouse o dedo) solo se mueve el visual
 // (seekFill/seekThumb) y el tiempo mostrado, sin tocar player.currentTime todavía — recién al
