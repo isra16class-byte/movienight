@@ -10,6 +10,7 @@ const { rateLimit, ipKeyGenerator } = require('express-rate-limit');
 const session = require('express-session');
 const helmet = require('helmet');
 const cors = require('cors');
+const { makeClientIpPolicy } = require('./lib/clientIp');
 
 // --- Carga variables desde un .env en la raíz del proyecto, si existe (V10) --------------------
 // No se agregó la librería `dotenv` a propósito: el proyecto ya se mantiene con solo 3 dependencias
@@ -162,28 +163,15 @@ const io = new Server(server, {
   cors: ALLOWED_ORIGINS.length > 0 ? { origin: ALLOWED_ORIGINS, credentials: true } : undefined
 });
 
-// El server escucha en localhost y se expone con Cloudflare Tunnel (ver README) — todas las
-// requests le llegan físicamente desde `cloudflared` en la propia máquina, no desde el navegador de
-// cada persona. Sin `trust proxy`, `req.ip` sería siempre la misma IP local para todo el mundo, lo
-// cual inutilizaría cualquier rate-limiting por IP (ver requireUploadAuth, V19: un solo intento
-// fallido de cualquiera bloquearía a todo el grupo por igual). Con esto, Express lee la IP real del
-// visitante del header `X-Forwarded-For` que agrega Cloudflare en el camino.
-app.set('trust proxy', true);
+const { clientIp, trustProxy } = makeClientIpPolicy({
+  proxyIps: process.env.TRUSTED_PROXY_IPS,
+  cloudflareProxyIps: process.env.TRUSTED_CLOUDFLARE_PROXY_IPS,
+});
+app.set('trust proxy', trustProxy);
 
-// IP real del visitante: preferimos el header propio de Cloudflare (`Cf-Connecting-Ip`, más confiable
-// cuando se pasa por su red, sea con Tunnel o no) y caemos a `req.ip` (ya resuelto por Express vía
-// X-Forwarded-For gracias al 'trust proxy' de arriba) si no está presente — ej. corriendo en
-// localhost sin túnel, donde Cloudflare no interviene.
-function clientIp(req) {
-  return req.headers['cf-connecting-ip'] || req.ip || (req.socket && req.socket.remoteAddress) || 'unknown';
-}
-
-// Mismo criterio que clientIp(req) de arriba, pero para conexiones de Socket.io — usado por el
-// rate-limiting de intentos de contraseña de sala en 'join-room' (Fase 2.2 del plan de producción).
-// El handshake de Socket.io no pasa por el middleware `trust proxy` de Express, así que acá se lee
-// directo el header que agrega Cloudflare.
+// Engine.IO entrega la petición HTTP que abrió el socket, con su conexión real.
 function socketClientIp(socket) {
-  return socket.handshake.headers['cf-connecting-ip'] || socket.handshake.address || 'unknown';
+  return clientIp(socket.request);
 }
 
 // --- Fase 2.4 del plan de producción: headers de seguridad (helmet) ------------------------------
@@ -397,8 +385,7 @@ io.engine.use(sessionMiddleware);
 // Ventana y tope generosos a propósito (300 requests/5min por IP): esto es una red de contención
 // contra abuso/bugs de cliente, no el límite fino de cada acción puntual (eso lo sigue haciendo
 // requireUploadAuth para subir cintas, y el limitador nuevo de join-room para contraseñas de sala).
-// `keyGenerator` reusa clientIp() (arriba) en vez del default de la librería, para ser consistentes
-// con el resto del proyecto: preferir el header propio de Cloudflare por sobre `req.ip`.
+// `keyGenerator` reusa clientIp() para aplicar la misma confianza que los demás limitadores.
 const generalApiLimiter = rateLimit({
   windowMs: 5 * 60 * 1000,
   max: 300,

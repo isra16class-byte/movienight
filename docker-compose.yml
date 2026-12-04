@@ -18,10 +18,12 @@ services:
     build: .
     restart: unless-stopped
     ports:
-      - "${PORT:-3000}:3000"
+      - "127.0.0.1:${PORT:-3000}:3000"
     env_file:
       - .env
     environment:
+      # PORT selecciona el puerto del host. Node escucha en 3000 dentro del contenedor.
+      PORT: "3000"
       # Los nombres de servicio de Compose (redis/postgres) resuelven por DNS interno de
       # Docker — no hace falta localhost/127.0.0.1 acá adentro. Se pueden sobrescribir
       # desde .env si se apunta a Redis/Postgres externos en vez de los de este archivo.
