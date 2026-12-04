@@ -16,6 +16,8 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    outputs:
+      deploy-enabled: ${{ steps.deploy-config.outputs.enabled }}
     steps:
       - uses: actions/checkout@v4
 
@@ -32,6 +34,16 @@ jobs:
 
       - run: npm test
 
+      - name: Comprobar configuración del despliegue
+        id: deploy-config
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+        run: |
+          if [ -n "$DEPLOY_HOST" ]; then
+            echo 'enabled=true' >> "$GITHUB_OUTPUT"
+          fi
+
   # Fase 5 del plan de producción ("documentar y automatizar el despliegue"): deploy
   # automático a un VPS propio por SSH, SOLO en push a main y SOLO si el secret
   # DEPLOY_HOST está configurado en el repo (Settings → Secrets and variables →
@@ -47,7 +59,7 @@ jobs:
   # proyecto (Redis/R2/Postgres al arrancar), acá aplicado al propio despliegue.
   deploy-vps:
     needs: test
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push' && secrets.DEPLOY_HOST != ''
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push' && needs.test.outputs.deploy-enabled == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: webfactory/ssh-agent@v0.9.0
