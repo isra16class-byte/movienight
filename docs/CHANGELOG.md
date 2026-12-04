@@ -1,5 +1,12 @@
 # 📝 Changelog (activo) — MovieNight
 
+## 2026-12-04 — Confianza en proxies y recuperación de contraseña
+
+- Compose publica MovieNight solo en `127.0.0.1`. HTTP y Socket.IO toman la IP de la conexión salvo que el proxy inmediato esté en una lista explícita. Solo la lista de conectores Cloudflare permite `CF-Connecting-IP`.
+- La recuperación por correo requiere Resend y un origen HTTPS fijo en `APP_BASE_URL`. Los enlaces se excluyen de los logs. Postgres serializa los canjes por cuenta y cambia la contraseña e invalida los enlaces pendientes en una transacción.
+
+---
+
 ## 2026-11-26 — Contraseña de sala al usar una cinta de la biblioteca
 
 - Al crear una sala desde la biblioteca, el botón «USAR» muestra un campo de contraseña opcional. Confirmar el campo vacío crea una sala abierta. Cancelar devuelve el foco al botón y evita la petición. El flujo para cambiar la cinta de una sala existente continúa directo.

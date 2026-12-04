@@ -761,9 +761,10 @@ Fase 2, conviene tratarlo como su propio bloque:
       completo de "olvidé mi contraseña" vía **Resend** (`lib/mailer.js`,
       HTTP directo, sin SMTP propio). Tokens de un solo uso con
       vencimiento de 1 hora, mensaje siempre genérico para no permitir
-      enumerar cuentas, limitador propio de 3 pedidos/hora. Sin
-      `RESEND_API_KEY` configurada, el link se loguea por consola (solo
-      desarrollo local). Probado end-to-end con Postgres real: reseteo
+      enumerar cuentas, limitador propio de 3 pedidos/hora. Desde el
+      2026-12-04 requiere `RESEND_API_KEY` y `APP_BASE_URL` HTTPS, con
+      canje atómico en Postgres y enlaces excluidos de los logs. La
+      prueba original end-to-end con Postgres real cubrió el reseteo
       exitoso, token invalidado tras usarse, login viejo falla / nuevo
       funciona, rate limiting confirmado. Detalle completo en
       `docs/CHANGELOG.md`.

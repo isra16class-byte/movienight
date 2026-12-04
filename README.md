@@ -269,6 +269,19 @@ tres formas soportadas de resolver ambas cosas; cuál conviene depende de dónde
 (la Fase 0 del plan de producción dejó ese punto **sin decidir a propósito**, así que el
 proyecto no asume ninguna en particular — elegí la que mejor te quede).
 
+Cuando la app recibe tráfico directo, la IP sale de la conexión. Si la ponés detrás de un
+proxy, `TRUSTED_PROXY_IPS` admite las IP exactas, separadas por coma, de los proxies que
+conectan directamente a Node. Esos proxies deben sanear `X-Forwarded-*` y reemplazar
+`X-Forwarded-For` o agregar la IP del cliente al final. Para un conector de Cloudflare que sea
+el punto de entrada, usá `TRUSTED_CLOUDFLARE_PROXY_IPS` con la IP que ve Node para ese conector.
+Así también se acepta `CF-Connecting-IP`. HTTP y Socket.IO usan la misma política. Detrás de
+Docker, la dirección que ve Node puede ser la de la pasarela. Confirmala en tu entorno, mantené
+el puerto fuera del alcance de clientes externos y verificá el inicio de sesión por HTTPS.
+
+La recuperación por correo requiere `RESEND_API_KEY` y `APP_BASE_URL` con el origen HTTPS
+público de la app. Si falta la configuración, las rutas de recuperación devuelven 503.
+Cada enlace dura una hora y, al usarlo, se invalidan los enlaces pendientes de esa cuenta.
+
 ### Opción A — Railway / Render / Fly.io o similar (con `Dockerfile`)
 
 La más simple si no querés administrar un servidor vos mismo. El repo ya trae un
@@ -290,6 +303,10 @@ compilar, corre como usuario sin privilegios, con `HEALTHCHECK` contra `GET /hea
 reinician el proceso solas si crashea.
 
 ### Opción B — VPS propio, con Docker (`docker-compose.yml`)
+
+Compose publica MovieNight en `127.0.0.1` del host. Si `cloudflared` corre en el host, configurá
+ese puerto como origen. Si corre en un contenedor conectado a la misma red de Compose, puede
+usar `http://app:3000` por la red privada de Docker.
 
 Para quien prefiere no instalar Node/Redis/Postgres directo en el servidor. El
 `docker-compose.yml` del repo levanta la app **más** Redis y Postgres (bundleados, pensado
@@ -356,10 +373,8 @@ Opciones A y B), `.github/workflows/ci.yml` trae un job `deploy-vps` que corre
 si configurás los secrets** en GitHub (Settings → Secrets and variables → Actions):
 `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY` (clave privada con acceso al servidor,
 sin passphrase) y `DEPLOY_PATH` (ruta absoluta al checkout en el servidor). Sin esos
-secrets configurados, el job se salta solo — CI sigue funcionando exactamente igual que
-antes, esto es 100% opcional. Como el asistente de IA con el que se trabaja este repo no
-hace push directo (ver `docs/MEMORIA.md`, "Cómo se trabaja en este repo"), este workflow
-recién dispara cuando **vos** hacés el push real a `main` con `git push` — nunca antes.
+secrets configurados, el job se salta solo y CI sigue funcionando. El job de despliegue
+se evalúa solo al subir cambios a `main`.
 
 ### Healthcheck (común a las tres opciones)
 

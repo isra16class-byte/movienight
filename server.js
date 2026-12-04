@@ -599,16 +599,8 @@ const MIN_PASSWORD_LENGTH = 8;
 // --- Recuperación de contraseña (Fase 2bis del plan de producción) ------------------------------
 // APP_BASE_URL: dominio público del servidor (ej. https://sala.tu-dominio.uk), necesario para armar
 // el link completo que va DENTRO del email ("hacé click acá para elegir una contraseña nueva") — a
-// diferencia del resto de las rutas HTTP, que nunca necesitaron saber su propio dominio público
-// (Cloudflare Tunnel lo resuelve del lado de afuera, el proceso Node nunca lo ve). Sin definirla, se
-// cae a construir el link con el host que llega en la request (req.get('host')) — funciona en el caso
-// común (un solo dominio), pero conviene fijarla explícita en producción si hay más de un dominio
-// apuntando al mismo server, o para no depender de que el header Host no esté falseado.
-const APP_BASE_URL = (process.env.APP_BASE_URL || '').replace(/\/$/, '');
-
-function baseUrlFor(req) {
-  return APP_BASE_URL || `${req.protocol}://${req.get('host')}`;
-}
+// diferencia del resto de las rutas HTTP, la recuperación necesita un origen público fijo.
+const passwordResetOrigin = mailer.getPasswordResetOrigin(process.env.APP_BASE_URL);
 
 // Token de reseteo: random, viaja UNA sola vez por email, en texto plano, como parte del link. Nunca
 // se guarda así en la base — se guarda sha256(token) (ver createPasswordReset en lib/db.js), mismo
@@ -647,6 +639,13 @@ function isResetRequestRateLimited(key) {
 function requireDbEnabled(req, res, next) {
   if (!db.isEnabled()) {
     return res.status(404).json({ error: 'Las cuentas de usuario no están habilitadas en este servidor (falta configurar DATABASE_URL).' });
+  }
+  next();
+}
+
+function requirePasswordRecovery(req, res, next) {
+  if (!mailer.isEnabled() || !passwordResetOrigin) {
+    return res.status(503).json({ error: 'La recuperación de contraseña por correo no está disponible.' });
   }
   next();
 }
@@ -883,7 +882,7 @@ app.put('/auth/avatar', requireDbEnabled, requireSameOrigin, async (req, res) =>
 // mismo principio de no-enumeración que ya usa /auth/login (Fase 2bis, primer paso): decirle a quien
 // pregunta "ese email no tiene cuenta" es regalarle una forma barata de averiguar qué emails están
 // registrados, probando uno por uno.
-app.post('/auth/forgot-password', requireDbEnabled, async (req, res) => {
+app.post('/auth/forgot-password', requireDbEnabled, requirePasswordRecovery, async (req, res) => {
   const { email } = req.body || {};
   if (typeof email !== 'string' || !email.trim()) {
     return res.status(400).json({ error: 'Falta el email.' });
@@ -907,7 +906,7 @@ app.post('/auth/forgot-password', requireDbEnabled, async (req, res) => {
       const tokenHash = hashResetToken(token);
       const expiresAt = new Date(Date.now() + RESET_TOKEN_TTL_MS);
       await db.createPasswordReset(user.id, tokenHash, expiresAt);
-      const resetUrl = `${baseUrlFor(req)}/reset-password.html?token=${token}`;
+      const resetUrl = `${passwordResetOrigin}/reset-password.html?token=${token}`;
       try {
         await mailer.sendPasswordResetEmail(user.email, resetUrl);
       } catch (err) {
@@ -928,10 +927,8 @@ app.post('/auth/forgot-password', requireDbEnabled, async (req, res) => {
   }
 });
 
-// Confirma el reseteo: valida el token (existe, no venció) y cambia la contraseña. Invalida TODOS los
-// pedidos de reseteo pendientes de esa cuenta al terminar (ver deletePasswordResetsForUser) — un link
-// viejo no debe seguir sirviendo una vez que la contraseña ya cambió.
-app.post('/auth/reset-password', requireDbEnabled, async (req, res) => {
+// PostgreSQL vuelve a validar el token dentro de la transacción que cambia la contraseña.
+app.post('/auth/reset-password', requireDbEnabled, requirePasswordRecovery, async (req, res) => {
   const { token, password } = req.body || {};
   if (typeof token !== 'string' || !token.trim() || typeof password !== 'string' || !password) {
     return res.status(400).json({ error: 'Falta el token y/o la contraseña nueva.' });
@@ -940,14 +937,14 @@ app.post('/auth/reset-password', requireDbEnabled, async (req, res) => {
     return res.status(400).json({ error: `La contraseña necesita al menos ${MIN_PASSWORD_LENGTH} caracteres.` });
   }
   try {
-    const reset = await db.findValidPasswordReset(hashResetToken(token.trim()));
-    if (!reset) {
-      return res.status(400).json({ error: 'Ese link ya no es válido — puede haber vencido (dura 1 hora) o ya haberse usado. Pedí uno nuevo.' });
+    const tokenHash = hashResetToken(token.trim());
+    // Descarta enlaces inválidos antes de calcular el hash de la contraseña con bcrypt.
+    const reset = await db.findValidPasswordReset(tokenHash);
+    if (reset) {
+      const passwordHash = await hashPassword(password);
+      if (await db.resetPasswordWithToken(reset.user_id, tokenHash, passwordHash)) return res.json({ ok: true });
     }
-    const passwordHash = await hashPassword(password);
-    await db.updateUserPassword(reset.user_id, passwordHash);
-    await db.deletePasswordResetsForUser(reset.user_id);
-    res.json({ ok: true });
+    return res.status(400).json({ error: 'Ese link ya no es válido — puede haber vencido (dura 1 hora) o ya haberse usado. Pedí uno nuevo.' });
   } catch (err) {
     logger.error({ err }, 'Error en reset-password');
     reportHttpError(err, req, '/auth/reset-password');
@@ -2707,10 +2704,10 @@ async function startServer() {
   }
 
   if (db.isEnabled()) {
-    if (mailer.isEnabled()) {
-      logger.info('Resend configurado — /auth/forgot-password manda emails de verdad.');
+    if (mailer.isEnabled() && passwordResetOrigin) {
+      logger.info('Recuperación de contraseña habilitada con Resend.');
     } else {
-      logger.info('RESEND_API_KEY no configurada — /auth/forgot-password loguea el link por consola en vez de mandar un email (solo sirve para desarrollo local).');
+      logger.info('Recuperación de contraseña deshabilitada — requiere RESEND_API_KEY y un origen HTTPS en APP_BASE_URL.');
     }
   }
 
