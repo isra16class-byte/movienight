@@ -243,7 +243,7 @@ mayor del lado del cliente y queda pendiente para más adelante si este límite 
 El tiempo que queda válida la URL de subida es configurable con `R2_PRESIGN_EXPIRES_SECONDS` en tu
 `.env` (default: 6 horas — pensado para que alcance incluso con una conexión de subida lenta).
 
-## Mi Drive en el piloto local
+## Mi Drive
 
 La biblioteca reúne cintas de Cloudflare R2, Mi Drive y disco local. Para activar la importación en un entorno de prueba, usa PostgreSQL y un proyecto de Google Cloud con Drive API y Google Picker API habilitadas. Cada persona conecta Google desde su cuenta de MovieNight.
 
@@ -258,6 +258,8 @@ La migración conserva la conexión y los IDs del catálogo compartido para las 
 Las pruebas de Drive usan dobles de Google. Para ejecutar también la prueba de migración en PostgreSQL, apunta `MOVIENIGHT_TEST_DB_URL` a una base desechable y ejecuta `node --test test/drive.test.js`.
 
 Los resultados del piloto y los pasos para verificar dos conexiones reales están en el [plan de Google Drive](docs/PLAN-GOOGLE-DRIVE.md#validación-en-el-piloto-local).
+
+La instancia habitual del puerto 3000 sirve la Biblioteca con R2, disco local y Mi Drive. Para conectar Google y abrir Picker, usa el dominio HTTPS del túnel existente. El cliente OAuth web autoriza el origen `https://sala.movienight-palomitasjuntos.uk` y el callback exacto `https://sala.movienight-palomitasjuntos.uk/admin/drive/callback`. La clave de Picker necesita el dominio en sus restricciones de sitios web. Los pasos de operación y reversión están en el [plan de Drive](docs/PLAN-GOOGLE-DRIVE.md#instancia-habitual-del-puerto-3000).
 
 ## Headers de seguridad y CORS (Fase 2.4 del plan de producción)
 

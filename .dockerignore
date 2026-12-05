@@ -6,6 +6,10 @@ npm-debug.log
 .env
 cloudflared-config.yml
 
+# La evidencia local puede contener overrides privados y MP4 de prueba.
+acceptance-evidence/
+/*.mp4
+
 # Videos/subtítulos ya subidos en modo disco local: no son parte del código, y en modo
 # Docker esta carpeta se monta como volumen (ver Dockerfile) — incluirlos en el build
 # context solo infla la imagen y puede filtrar contenido de una sala real a un registry.

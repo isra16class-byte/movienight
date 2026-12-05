@@ -1,5 +1,12 @@
 # 📝 Changelog (activo) — MovieNight
 
+## 2026-12-04 — R2 y Mi Drive en la instancia habitual
+
+- Se actualizó únicamente `movienight-app-1` a `b8925b9`. El dominio HTTPS existente y el puerto 3000 sirven la misma app. El puerto se publica en loopback y el túnel mantiene sesiones con cookies seguras. PostgreSQL, Redis, los volúmenes y el piloto de 3001 se conservaron.
+- Se habilitó Mi Drive con el callback HTTPS que aceptó Google. Con Drive activo, pasó una subida R2 real mediante un PUT prefirmado, la admisión de un invitado a la sala de prueba y la lectura de un rango del MP4. Se limpió el objeto, la sala y la cuenta temporal. Una cinta de disco y otra de R2 que ya existían también devolvieron `206`.
+- La cuenta titular completó el consentimiento e importó un MP4 privado con Picker en el 3000. Un invitado admitido cargó el video en el navegador y recibió dos rangos `206`. El enlace de media sin cookie devolvió `403`.
+- Pasaron el lint y 296 pruebas locales. Una prueba de migración requiere PostgreSQL desechable y quedó omitida en esta corrida. [Procedimiento y resultados](PLAN-GOOGLE-DRIVE.md#instancia-habitual-del-puerto-3000)
+
 ## 2026-12-04 — Biblioteca y sala adaptables
 
 - Desde Inicio, el enlace «Biblioteca» usa una claqueta y el campo para unirse tiene una etiqueta accesible. En la Biblioteca, una barra reúne búsqueda, filtros por origen, orden y vistas de portadas y lista. En pantallas estrechas el catálogo usa una columna. Cada cinta indica su origen y muestra una alternativa si faltan la miniatura o la duración.

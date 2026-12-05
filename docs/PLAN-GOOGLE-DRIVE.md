@@ -6,7 +6,35 @@ La conexión compartida descrita abajo corresponde al piloto original. Desde «M
 
 La migración deja la conexión compartida sin dueño de MovieNight y conserva sus IDs. Solo las salas legadas que ya guardaban una referencia a esa conexión pueden reproducirla mientras el permiso de Google siga vigente. Mi Drive excluye esas filas. Una persona con acceso al archivo en Google puede importarlo de nuevo en su propia cuenta. R2 y disco local conservan sus flujos.
 
-Desconectar en el videoclub borra el permiso guardado en MovieNight y revoca la reproducción en las salas de esa cuenta. Reconectar la misma cuenta conserva sus cintas. Cambiar de cuenta de Google requiere confirmación, desconexión previa y que ninguna sala use sus cintas. El piloto sigue en `http://localhost:3001` y conserva la URI OAuth registrada. Las subidas nuevas a Drive, las copias temporales a R2 y el despliegue quedan para otra etapa.
+Desconectar en el videoclub borra el permiso guardado en MovieNight y revoca la reproducción en las salas de esa cuenta. Reconectar la misma cuenta conserva sus cintas. Cambiar de cuenta de Google requiere confirmación, desconexión previa y que ninguna sala use sus cintas. El piloto sigue en `http://localhost:3001` y conserva la URI OAuth registrada. Las subidas nuevas a Drive, las copias temporales a R2 y un despliegue público adicional quedan para otra etapa.
+
+## Instancia habitual del puerto 3000
+
+El 4 de diciembre de 2026 se actualizó `movienight-app-1` a `b8925b9` desde una exportación de Git. El túnel existente conecta `https://sala.movienight-palomitasjuntos.uk` al mismo servicio que responde en `http://localhost:3000`. El puerto se publica en `127.0.0.1` y la aplicación confía en la dirección exacta del par de Docker que usa el túnel. La sesión HTTPS usa cookies `Secure` y `HttpOnly`.
+
+La app conservó la red y los volúmenes `movienight_uploads`, `movienight_postgres-data` y `movienight_redis-data`. PostgreSQL y Redis conservaron sus contenedores y tiempos de inicio. Había 11 cuentas y cero salas guardadas antes del reemplazo. El piloto `movienight-drive-piloto` de 3001 conserva sus contenedores, volúmenes y datos independientes.
+
+### OAuth y pruebas en el 3000
+
+- Google aceptó el callback `https://sala.movienight-palomitasjuntos.uk/admin/drive/callback` con el mismo cliente web que usa el piloto. Google Cloud muestra `https://sala.movienight-palomitasjuntos.uk` como origen JavaScript autorizado. PostgreSQL confirmó una conexión personal después del consentimiento. La instancia habitual usa una clave propia para cifrar las conexiones de Drive.
+- Localhost y el dominio HTTPS devolvieron `/health` correcto con PostgreSQL, Redis y R2. El JavaScript servido de la Biblioteca coincide con `b8925b9`. Se comprobaron seis cintas existentes en R2 y una en disco, con respuesta `206` para un rango de prueba de cada origen.
+- Con Mi Drive habilitado, la subida habitual desde el equipo preparó la URL en MovieNight (`200`), pasó el preflight CORS de R2 (`204`) e hizo un PUT real del MP4 sintético (`200`). La creación de la sala con contraseña respondió `200`. Un invitado admitido por WebSocket recibió `206` y 1024 bytes iguales a los del archivo original. Luego se retiraron el objeto de R2, la sala y la cuenta desechable.
+- Google Picker mostró un error de clave de desarrollador en el primer intento. La app habitual usa la misma clave de Picker que el piloto y entrega la Biblioteca con `strict-origin-when-cross-origin`. Google documenta dos restricciones de sitio web para el subdominio, `https://sala.movienight-palomitasjuntos.uk` y `https://sala.movienight-palomitasjuntos.uk/*`, además de `https://docs.google.com/*` para el iframe. Tras revisar las restricciones, la persona titular confirmó que Picker funcionó e importó un MP4 privado. PostgreSQL confirmó una cinta en el catálogo personal. [Restricciones de sitios web](https://docs.cloud.google.com/docs/authentication/api-keys#websites) · [Configurar Google Picker](https://developers.google.com/workspace/drive/picker/guides/web-picker?hl=es)
+- La persona titular creó una sala temporal con la cinta de Drive. Un invitado anónimo admitido por WebSocket recibió una cookie `Secure` y `HttpOnly` para esa cinta. Dos solicitudes entregaron rangos `206`, con 2048 bytes en total y la cabecera de un MP4. La misma URL sin cookie devolvió `403`. Un navegador invitado cargó el video de 640 × 360 con duración y datos en búfer mientras el anfitrión lo mantenía en pausa.
+- El lint pasó y la suite local registró 296 pruebas correctas y una omitida, que requiere un PostgreSQL desechable. Las tablas `drive_connection` y `drive_catalog` están disponibles en el PostgreSQL habitual tras aplicar las migraciones de arranque.
+
+### Recreación y reversión de la aplicación
+
+Los overrides locales de esta actualización están en `acceptance-evidence/drive-r2-b8925b9/`, fuera de Git. Este comando recrea únicamente la app con Drive activo desde la raíz del repo.
+
+```powershell
+$runtime = 'acceptance-evidence/drive-r2-b8925b9'
+docker compose --env-file .env --env-file "$runtime/drive-key.env" -p movienight -f docker-compose.yml -f "$runtime/drive-r2-https.override.yml" up -d --no-deps --no-build --pull never --force-recreate --wait app
+```
+
+La imagen anterior está etiquetada localmente como `movienight-app:before-drive-r2-b8925b9`. Para desactivar Drive conservando `b8925b9`, usa `drive-r2-b8925b9.override.yml`. Para volver a la imagen y configuración previas al cambio, usa `before-drive-r2-b8925b9.override.yml`. En ambos casos se usa `-p movienight`, `-f docker-compose.yml` y `-f` con el override elegido, seguidos de `up -d --no-deps --no-build --pull never --force-recreate --wait app`. Conserva el archivo privado `drive-key.env` y las migraciones aditivas en PostgreSQL para recuperar las conexiones. Si hay salas con cintas de Drive, cambia su cinta o deja que cierren antes de deshabilitar Drive.
+
+## Piloto del puerto 3001
 
 ### Validación en el piloto local
 
