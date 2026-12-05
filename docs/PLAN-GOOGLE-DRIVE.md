@@ -35,6 +35,30 @@ El 4 de diciembre de 2026 se validó el flujo en `movienight-drive-piloto` (`htt
 
 Las pruebas con dos dobles de Google también cubren la renovación de credenciales y la revocación del consentimiento desde Google.
 
+## Mi Drive en Android
+
+- «Conectar Google Drive» y «Cambiar cuenta» usan Google Play services. Android pide `drive.file` y los permisos de identidad para una autorización con acceso renovable. Envía el código de un solo uso al backend mediante la sesión de MovieNight de la app. El servidor verifica con UserInfo el identificador estable de Google y guarda cifrado el permiso renovable. El cambio requiere confirmación, desconecta la cuenta anterior y se bloquea mientras una sala use sus cintas. Si se vuelve a elegir la misma cuenta, conserva los IDs del catálogo.
+- «Agregar videos» pide solo `drive.file` al Picker oficial, con filtro `video/mp4` y selección múltiple. El servidor compara el `permissionId` de Drive del selector con el de la conexión guardada y valida cada MP4 con su permiso renovable. El permiso temporal del Picker se usa solo durante la importación. La alternativa «Gestionar Mi Drive en el navegador» sigue disponible.
+- `/api/library` incluye la duración y la disponibilidad de miniatura cuando Drive las proporciona. La miniatura se pide mediante la sesión que posee la cinta, con una respuesta privada sin caché. Las cintas anteriores siguen disponibles y los metadatos se completan al revalidar los archivos. La Biblioteca y «Cambiar video» comparten tarjetas, búsqueda y orden. R2 y disco siguen como orígenes separados.
+- El APK de coexistencia requiere un cliente OAuth Android en el mismo proyecto que el cliente web, registrado para `com.isra16.movienight.piloto` y la huella SHA-1 pública que devuelve `:app:signingReport`. El backend sigue usando el cliente web configurado para el piloto. La autorización real se prueba en el Infinix con `adb reverse tcp:3001 tcp:3001`. [Google Picker para Android](https://developers.google.com/workspace/drive/picker/guides/desktop-mobile-picker#use_the_google_picker_with_android_apps) · [Acceso renovable con Google Play services](https://developer.android.com/identity/authorization#maintain-ongoing-access)
+
+### Verificado en el Infinix
+
+- El 4 de diciembre de 2026, el Picker oficial volvió a Biblioteca e importó dos MP4 en la misma operación. PostgreSQL registró duración y disponibilidad de miniatura en ambos. En Biblioteca se comprobó el orden por nombre y el estado de búsqueda sin coincidencias.
+- Con un APK temporal de coexistencia que permitía repetir «Conectar Google Drive», se eligió la misma cuenta en Google Play services, se completó el consentimiento y MovieNight volvió a mostrar la conexión activa. PostgreSQL registró un permiso cifrado nuevo y conservó las tres cintas de esa cuenta. Después se reinstaló el APK normal de coexistencia.
+- La sala cambió a un MP4 distinto y quedó pausada en cero. Un invitado sin Google recibió un rango `206` de la nueva versión y `403` para el permiso anterior. Con una cinta de unos cuatro minutos, el Infinix y un invitado automatizado permanecieron conectados durante 35 segundos. El invitado recibió seis señales del host con avance y cinco rangos de video. En una prueba adicional con el Infinix como anfitrión y Chrome como invitado, el reproductor del navegador avanzó 36 segundos y decodificó 883 fotogramas.
+- Con MovieNight piloto cerrado en el Infinix y el proceso del backend recién reiniciado, un invitado sin Google recibió un rango `206`. La misma URL sin permiso devolvió `403`.
+
+### Pruebas automáticas
+
+- Android con JDK 21 y `http://localhost:3001` pasó 606 pruebas y generó el APK de depuración.
+- El backend pasó el lint y 295 pruebas. Se comprobó por separado en una base temporal del PostgreSQL del piloto que dos aplicaciones de la migración conservan las referencias anteriores y permiten añadir los metadatos privados.
+
+### Límites del piloto
+
+- Se comprobó la protección de salas en las pruebas automáticas. El consentimiento real en el Infinix volvió a enlazar la misma cuenta de Google y conservó su catálogo.
+- R2 estaba deshabilitado y no había cintas en disco local para probar esos orígenes con archivos reales. Se conservó la app habitual del teléfono y se trabajó sobre el piloto de 3001.
+
 ## Plan original del piloto compartido
 
 Google Drive será una fuente adicional de la biblioteca. La primera versión permitirá agregar un video que ya esté en Drive, crear una sala con él y usarlo en «Cambiar cinta». Una segunda versión permitirá subir desde el equipo con Drive como destino. Las dos se pueden desarrollar y probar en local mientras se decide el hosting.

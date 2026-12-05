@@ -1288,6 +1288,17 @@ async function requireDriveAccount(req, res, next) {
   }
 }
 
+async function driveSessionIsCurrent(req, ownerId) {
+  const session = await new Promise((resolve, reject) => req.sessionStore.get(req.sessionID,
+    (err, session) => err ? reject(err) : resolve(session)));
+  return session?.userId === ownerId && !!(await db.findUserById(ownerId));
+}
+
+function requireDriveAndroid(req, res, next) {
+  if (req.is('application/json') && req.get('x-requested-with') === 'MovieNight-Android') return next();
+  res.status(403).json({ error: 'La solicitud de Android no es válida.' });
+}
+
 app.post('/api/drive/start', requireDrive, requireSameOrigin, requireDriveAccount, handleDrive(async (req, res) => {
   if (req.get('host') !== new URL(driveConfig.origin).host || (req.get('origin') && req.get('origin') !== driveConfig.origin)) {
     throw new DriveError(400, 'Abre MovieNight desde el origen configurado para conectar Google Drive.');
@@ -1306,11 +1317,7 @@ app.get('/admin/drive/callback', requireDrive, requireDriveAccount, handleDrive(
   let result = 'cancelled';
   if (!req.query.error && typeof req.query.code === 'string') {
     try {
-      await drive.finishOAuth(state, req.query.code, async () => {
-        const session = await new Promise((resolve, reject) => req.sessionStore.get(req.sessionID,
-          (err, session) => err ? reject(err) : resolve(session)));
-        return session?.userId === ownerId && !!(await db.findUserById(ownerId));
-      });
+      await drive.finishOAuth(state, req.query.code, () => driveSessionIsCurrent(req, ownerId));
       result = 'connected';
     } catch (err) {
       const outcomes = {
@@ -1340,6 +1347,34 @@ app.post('/api/drive/picker', requireDrive, requireSameOrigin, requireDriveAccou
 app.post('/api/drive/import', requireDrive, requireSameOrigin, requireDriveAccount, handleDrive(async (req, res) => {
   const ownerId = req.session.userId;
   res.json(await drive.mutate(ownerId, () => drive.importFile(ownerId, req.body || {})));
+}));
+
+app.post('/api/drive/android/start', requireDrive, requireSameOrigin, requireDriveAccount, requireDriveAndroid, handleDrive(async (req, res) => {
+  const ownerId = req.session.userId;
+  const replace = req.body?.replace === true;
+  res.json(await drive.mutate(ownerId, () => drive.startAndroid({ sessionId: req.sessionID, ownerId, replace })));
+}));
+
+app.post('/api/drive/android/complete', requireDrive, requireSameOrigin, requireDriveAccount, requireDriveAndroid, handleDrive(async (req, res) => {
+  const ownerId = req.session.userId;
+  const { state: key, code } = req.body || {};
+  const state = drive.consumeState(key, req.sessionID, ownerId, 'android');
+  if (!state || typeof code !== 'string' || !/^[\x21-\x7e]{1,4096}$/.test(code)) {
+    throw new DriveError(400, 'La solicitud para conectar Drive venció. Vuelve a intentarlo.');
+  }
+  await drive.finishAndroid(state, code, () => driveSessionIsCurrent(req, ownerId));
+  res.json({ ok: true });
+}));
+
+app.post('/api/drive/android/import', requireDrive, requireSameOrigin, requireDriveAccount, requireDriveAndroid, handleDrive(async (req, res) => {
+  const ownerId = req.session.userId;
+  res.json(await drive.mutate(ownerId, () => drive.importAndroid(ownerId, req.body || {})));
+}));
+
+app.get('/api/drive/items/:id/thumbnail', requireDrive, requireDriveAccount, handleDrive(async (req, res) => {
+  const thumbnail = await drive.thumbnail(req.session.userId, req.params.id);
+  if (!thumbnail) return res.status(404).end();
+  res.type(thumbnail.type).send(thumbnail.data);
 }));
 
 app.delete('/api/drive/items/:id', requireDrive, requireSameOrigin, requireDriveAccount, handleDrive(async (req, res) => {

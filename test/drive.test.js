@@ -63,9 +63,14 @@ function fixture({ scope = 'openid email https://www.googleapis.com/auth/drive.f
     async save(connection_id, file) {
       const old = await this.byFile(connection_id, file.id);
       const entry = { id: old?.id || randomUUID(), connection_id, google_file_id: file.id, title: file.title, size: file.size,
-        mime_type: file.mimeType, revision: file.revision, availability: 'available', added_at: new Date(now), checked_at: new Date(now) };
+        mime_type: file.mimeType, revision: file.revision, availability: 'available', added_at: new Date(now), checked_at: new Date(now),
+        duration_ms: file.durationMs, has_thumbnail: file.hasThumbnail };
       entries.set(entry.id, entry);
       return entry;
+    },
+    async refreshMetadata(entry, file) {
+      entries.set(entry.id, { ...entry, title: file.title, duration_ms: file.durationMs, has_thumbnail: file.hasThumbnail,
+        availability: 'available', checked_at: new Date(now) });
     },
     async mark(entry, availability) {
       entries.set(entry.id, { ...entry, availability, checked_at: new Date(now) });
@@ -96,10 +101,16 @@ function fixture({ scope = 'openid email https://www.googleapis.com/auth/drive.f
       if (url.hostname === 'openidconnect.googleapis.com') {
         return Response.json({ sub: googleUser, email: googleUser + '@example.test', email_verified: emailVerified });
       }
+      if (url.pathname === '/drive/v3/about') return Response.json({ user: { permissionId: `permission-${googleUser}` } });
+      if (url.hostname === 'lh3.googleusercontent.com') {
+        assert.equal(options.redirect, 'error');
+        return new Response('private-thumbnail', { headers: { 'Content-Type': 'image/jpeg' } });
+      }
       providerChecks.push([googleUser, url.pathname]);
       if (fileError) return Response.json({ error: { errors: [{ reason: fileError.reason }] } }, { status: fileError.status });
       if (url.searchParams.has('fields')) return Response.json({ name: 'Película de ' + googleUser, size: String(clip.length),
-        mimeType: 'video/mp4', capabilities: { canDownload: true }, headRevisionId: revision });
+        mimeType: 'video/mp4', capabilities: { canDownload: true }, headRevisionId: revision,
+        thumbnailLink: 'https://lh3.googleusercontent.com/private-test', videoMediaMetadata: { durationMillis: '168000' } });
       return new Response(clip.subarray(0, 4100), { status: 206, headers: { 'Content-Range': 'bytes 0-4099/5000' } });
     },
   });
@@ -125,6 +136,45 @@ function fixture({ scope = 'openid email https://www.googleapis.com/auth/drive.f
     revoke: (googleUser = 'alice') => { revoked.add(googleUser); },
     restore: (googleUser = 'alice') => { revoked.delete(googleUser); } };
 }
+
+test('Android liga la autorización renovable a su sesión y conserva las cintas al elegir la misma cuenta', async () => {
+  const { drive, connect, advance, connection, setRooms, renewals } = fixture();
+  await connect();
+  const original = await drive.importFile(ALICE, { fileId: 'existing' });
+  const { state, serverClientId } = await drive.startAndroid({ sessionId: 'app', ownerId: ALICE });
+  assert.equal(serverClientId, config.clientId);
+  assert.equal(drive.consumeState(state, 'other', ALICE, 'android'), null);
+  assert.equal(drive.consumeState(state, 'app', ALICE), null);
+  const accepted = drive.consumeState(state, 'app', ALICE, 'android');
+  assert.equal(drive.consumeState(state, 'app', ALICE, 'android'), null);
+  await drive.finishAndroid(accepted, 'alice', async () => true);
+  assert.equal((await drive.catalog(ALICE)).items[0].driveId, original.item.driveId);
+  advance(3_700_000);
+  assert.equal((await drive.resolve(ALICE, original.item.driveId)).id, original.item.driveId);
+  assert.equal(renewals(), 1);
+  setRooms(1);
+  await assert.rejects(drive.startAndroid({ sessionId: 'app', ownerId: ALICE, replace: true }), { code: 'DRIVE_IN_USE' });
+  assert.equal(connection().status, 'connected');
+});
+
+test('Android importa varios MP4 del Picker de la cuenta enlazada y sirve la miniatura solo a su dueño', async () => {
+  const { drive, connect } = fixture();
+  await connect();
+  await connect(false, BOB, 'bob');
+  await assert.rejects(drive.importAndroid(ALICE, { accessToken: 'fixture-access:bob', fileIds: ['other'] }),
+    { code: 'DRIVE_DIFFERENT_ACCOUNT' });
+  const result = await drive.importAndroid(ALICE, { accessToken: 'fixture-access:alice', fileIds: ['first', 'second', 'first'] });
+  assert.equal(result.items.length, 2);
+  assert.deepEqual(result.errors, []);
+  const [{ item }] = result.items;
+  assert.ok(item.hasThumbnail);
+  assert.equal(item.durationMs, 168000);
+  assert.ok(!JSON.stringify(item).includes('googleusercontent'));
+  assert.equal(await drive.thumbnail(BOB, item.driveId), null);
+  assert.equal((await drive.thumbnail(ALICE, item.driveId)).data.toString(), 'private-thumbnail');
+  await drive.disconnect(ALICE);
+  await assert.rejects(drive.thumbnail(ALICE, item.driveId), { code: 'DRIVE_RECONNECT' });
+});
 
 test('Drive queda apagado por defecto y valida la configuración y el retorno interno', () => {
   assert.equal(readDriveConfig({}), null);
