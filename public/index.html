@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
-<title>MovieNight</title>
+<title>MovieNight — 📼</title>
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
 <meta name="theme-color" content="#170b27">
@@ -19,24 +19,24 @@
 <div class="vhs-scene">
   <div class="horizon"><div class="sun"></div><div class="grid"></div></div>
   <div class="floaters floaters-index">
-    <svg class="floater mn-icon" aria-hidden="true"><use href="/icons/controls.svg#cassette"></use></svg>
-    <svg class="floater mn-icon" aria-hidden="true"><use href="/icons/controls.svg#disc"></use></svg>
-    <svg class="floater mn-icon" aria-hidden="true"><use href="/icons/controls.svg#library"></use></svg>
-    <svg class="floater mn-icon" aria-hidden="true"><use href="/icons/controls.svg#disc"></use></svg>
-    <svg class="floater mn-icon" aria-hidden="true"><use href="/icons/controls.svg#cassette"></use></svg>
-    <svg class="floater mn-icon" aria-hidden="true"><use href="/icons/controls.svg#disc"></use></svg>
-    <svg class="floater mn-icon" aria-hidden="true"><use href="/icons/controls.svg#library"></use></svg>
-    <svg class="floater mn-icon" aria-hidden="true"><use href="/icons/controls.svg#disc"></use></svg>
-    <svg class="floater mn-icon" aria-hidden="true"><use href="/icons/controls.svg#cassette"></use></svg>
-    <svg class="floater mn-icon" aria-hidden="true"><use href="/icons/controls.svg#disc"></use></svg>
-    <svg class="floater mn-icon" aria-hidden="true"><use href="/icons/controls.svg#library"></use></svg>
-    <svg class="floater mn-icon" aria-hidden="true"><use href="/icons/controls.svg#disc"></use></svg>
-    <svg class="floater mn-icon" aria-hidden="true"><use href="/icons/controls.svg#cassette"></use></svg>
-    <svg class="floater mn-icon" aria-hidden="true"><use href="/icons/controls.svg#disc"></use></svg>
-    <svg class="floater mn-icon" aria-hidden="true"><use href="/icons/controls.svg#disc"></use></svg>
-    <svg class="floater mn-icon" aria-hidden="true"><use href="/icons/controls.svg#library"></use></svg>
-    <svg class="floater mn-icon" aria-hidden="true"><use href="/icons/controls.svg#cassette"></use></svg>
-    <svg class="floater mn-icon" aria-hidden="true"><use href="/icons/controls.svg#disc"></use></svg>
+    <span class="floater">📼</span>
+    <span class="floater">💿</span>
+    <span class="floater">🎞️</span>
+    <span class="floater">📀</span>
+    <span class="floater">📼</span>
+    <span class="floater">💿</span>
+    <span class="floater">🎞️</span>
+    <span class="floater">📀</span>
+    <span class="floater">📼</span>
+    <span class="floater">💿</span>
+    <span class="floater">🎞️</span>
+    <span class="floater">📀</span>
+    <span class="floater">📼</span>
+    <span class="floater">💿</span>
+    <span class="floater">📀</span>
+    <span class="floater">🎞️</span>
+    <span class="floater">📼</span>
+    <span class="floater">💿</span>
   </div>
 
   <main class="deck">
@@ -53,9 +53,9 @@
     <p class="tagline">Inserta tu cinta, graba la sala y comparte el código con tus amigos.</p>
 
     <label class="tape-slot tracking-glitch" id="dropLabel" for="videoFile">
-      <svg class="mn-icon tape-slot-icon" aria-hidden="true"><use href="/icons/controls.svg#library"></use></svg>
+      <span class="tape-slot-icon">📼</span>
       <span id="fileNameText">Subir desde mi equipo</span>
-      <input class="visually-hidden-file" type="file" id="videoFile" accept="video/*">
+      <input type="file" id="videoFile" accept="video/*" hidden>
     </label>
 
     <input type="password" id="roomPassword" class="password-input" placeholder="Contraseña de la sala (opcional)" maxlength="60" autocomplete="new-password">
@@ -77,7 +77,7 @@
     </div>
     <div id="joinStatus" class="status-line"></div>
 
-    <a href="/library.html" class="back-link back-link-below-12"><svg class="mn-icon" aria-hidden="true"><use href="/icons/controls.svg#library"></use></svg> Biblioteca</a>
+    <a href="/library.html" class="back-link back-link-below-12">📼 Elegir de la biblioteca</a>
   </main>
 </div>
 

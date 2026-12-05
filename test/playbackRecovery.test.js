@@ -20,7 +20,6 @@ function fixture({ host = false, exchange } = {}) {
   const handlers = {};
   const elements = {
     playbackNotice: { hidden: true }, playbackNoticeText: { textContent: '' },
-    currentTape: { textContent: '' }, roomConnection: { textContent: '' }, hostPauseStatus: { textContent: '' },
     resumePlaybackBtn: { addEventListener: (_type, handler) => { state.resume = handler; } }, retryVideoBtn: { addEventListener() {} },
   };
   const player = {

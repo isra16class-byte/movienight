@@ -1,5 +1,10 @@
 # 📝 Changelog (activo) — MovieNight
 
+## 2026-12-04 — Restauración del aspecto web anterior
+
+- Inicio, Biblioteca y Sala recuperan el estilo y la distribución de `e0d3c4b`. Vuelven la lista original de cintas, el panel de Mi Drive y las pestañas de chat y participantes. La caché de la app se actualiza para retirar los recursos del rediseño.
+- Se conserva la selección múltiple de MP4 en Google Picker y el título que recibe Android dentro de una sala admitida. La sala web conserva la copia de invitación con confirmación y el ajuste de posición del anfitrión por teclado.
+
 ## 2026-12-04 — R2 y Mi Drive en la instancia habitual
 
 - Se actualizó únicamente `movienight-app-1` a `b8925b9`. El dominio HTTPS existente y el puerto 3000 sirven la misma app. El puerto se publica en loopback y el túnel mantiene sesiones con cookies seguras. PostgreSQL, Redis, los volúmenes y el piloto de 3001 se conservaron.

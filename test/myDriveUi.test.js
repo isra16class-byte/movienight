@@ -10,9 +10,9 @@ const actions = source.slice(source.indexOf('async function withDriveAction('), 
 function fixture({ selected = [], fail, confirm = true } = {}) {
   const calls = [];
   const status = { textContent: '' };
-  const addDrive = { closest: () => ({ querySelector: () => ({ focus: () => calls.push('focus-add-menu') }) }) };
-  const connectDrive = { closest: () => null, textContent: 'Conectar Google Drive', focus() { calls.push('focus-connect'); } };
-  const disconnectDrive = { closest: () => null, focus() { calls.push('focus-disconnect'); } };
+  const addDrive = { focus() { calls.push('focus-add'); } };
+  const connectDrive = { textContent: 'Conectar Google Drive', focus() { calls.push('focus-connect'); } };
+  const disconnectDrive = { focus() { calls.push('focus-disconnect'); } };
   const currentUser = { id: 'account' };
   const context = {
     currentUser, addDrive, connectDrive, disconnectDrive, fromRoom: 'abc123', importStatus: status,
@@ -51,14 +51,14 @@ test('Mi Drive conserva Cambiar cinta al volver de Google y permite cancelar ant
 test('Mi Drive restaura el foco al cancelar Picker y al fallar una importación', async () => {
   const cancelled = fixture();
   await cancelled.run('addFromDrive()');
-  assert.deepEqual(cancelled.calls, [['picker', undefined, 'Abriendo el selector de Google Drive…'], 'focus-add-menu']);
+  assert.deepEqual(cancelled.calls, [['picker', undefined, 'Abriendo el selector de Google Drive…'], 'focus-add']);
   assert.equal(cancelled.status.textContent, 'Selección cancelada.');
   assert.equal(cancelled.addDrive.disabled, false);
 
   const failed = fixture({ selected: [{ id: 'fixture' }], fail: true });
   await failed.run('addFromDrive()');
   assert.deepEqual(failed.calls.at(-2), ['import', { fileId: 'fixture' }, 'Verificando videos…']);
-  assert.equal(failed.calls.at(-1), 'focus-add-menu');
+  assert.equal(failed.calls.at(-1), 'focus-add');
   assert.equal(failed.status.textContent, 'Google Drive no responde.');
 });
 
