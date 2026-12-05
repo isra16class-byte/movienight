@@ -11,7 +11,7 @@
 // en blanco aunque el server esté momentáneamente inalcanzable, pero nunca te
 // deja viendo una sala vieja en caché ni un video pisado por otro.
 
-const CACHE_NAME = 'movienight-shell-v4';
+const CACHE_NAME = 'movienight-shell-v5';
 
 const SHELL_URLS = [
   '/',
@@ -22,6 +22,7 @@ const SHELL_URLS = [
   '/js/escape-html.js',
   '/js/index.js',
   '/js/library.js',
+  '/js/google-picker.js',
   '/fonts/fonts.css',
   // BEGIN FONT ASSETS — generado por npm run fonts:build
   '/fonts/monoton-latin-400-normal.54dd0ac1cf6c.woff2',

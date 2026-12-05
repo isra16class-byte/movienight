@@ -37,7 +37,7 @@ function worker({ network = async () => new Response('nuevo'), installError = fa
     caches: {
       open: async () => cache,
       match: cache.match,
-      keys: async () => ['movienight-shell-v1', 'movienight-shell-v2', 'movienight-shell-v3', 'movienight-shell-v4', 'otra-cache'],
+      keys: async () => ['movienight-shell-v1', 'movienight-shell-v2', 'movienight-shell-v3', 'movienight-shell-v4', 'movienight-shell-v5', 'otra-cache'],
       delete: async name => { deleted.push(name); },
     },
     fetch: async req => { fetches++; return network(req); },
@@ -74,6 +74,7 @@ test('SW: precarga las fuentes locales y todos los recursos del shell existen', 
   const sw = worker();
   await sw.lifecycle('install');
   assert.ok(sw.installed.includes('/fonts/fonts.css'));
+  assert.ok(sw.installed.includes('/js/google-picker.js'));
   const css = fs.readFileSync(path.join(__dirname, '../public/fonts/fonts.css'), 'utf8');
   const fontUrls = [...css.matchAll(/url\(['"]?([^)'"\s]+)/g)].map(m => '/fonts/' + m[1].replace(/^\.\//, ''));
   assert.ok(fontUrls.length > 0);
@@ -93,7 +94,7 @@ test('SW: una instalación incompleta no activa el worker nuevo', async () => {
 
 test('SW: ignora sesión, admin, salas, API, videos, sockets y otros orígenes', async () => {
   const sw = worker();
-  for (const url of ['/auth/me', '/admin.html', '/admin/stats', '/admin/drive/callback', '/api/drive/picker', '/api/uploads', '/api/library', '/room/abcdef', '/api/room/abcdef/media/id', '/uploads/video.mp4', '/socket.io/socket.io.js', '/create-room', 'https://otro.test/style.css']) {
+  for (const url of ['/auth/me', '/admin.html', '/admin/stats', '/admin/drive/callback', '/android/drive-picker', '/api/drive/picker', '/api/uploads', '/api/library', '/room/abcdef', '/api/room/abcdef/media/id', '/uploads/video.mp4', '/socket.io/socket.io.js', '/create-room', 'https://otro.test/style.css']) {
     assert.equal(await sw.request(url), undefined, url);
   }
   assert.equal(await sw.request('/style.css', 'POST'), undefined);
@@ -129,6 +130,6 @@ test('SW: un fallo de escritura de caché no rompe una respuesta de red correcta
 test('SW: al activar solo elimina versiones anteriores de su propio shell', async () => {
   const sw = worker();
   await sw.lifecycle('activate');
-  assert.deepEqual(sw.deleted, ['movienight-shell-v1', 'movienight-shell-v2', 'movienight-shell-v3']);
+  assert.deepEqual(sw.deleted, ['movienight-shell-v1', 'movienight-shell-v2', 'movienight-shell-v3', 'movienight-shell-v4']);
   assert.equal(sw.claimed, true);
 });

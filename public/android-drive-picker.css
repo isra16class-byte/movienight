@@ -1,0 +1,4 @@
+/* El marco de Picker tiene altura porcentual. Su contenedor debe ocupar la altura del diálogo. */
+.picker-dialog-content.picker-frame {
+  height: 100%;
+}

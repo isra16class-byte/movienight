@@ -63,6 +63,7 @@ const roomStore = require('./lib/roomStore');
 const db = require('./lib/db');
 const driveConfig = require('./lib/driveConfig').readDriveConfig();
 const { DriveError, makeDrive } = require('./lib/drive');
+const { makeAndroidDrivePicker, PICKER_PATH } = require('./lib/androidDrivePicker');
 const { makeDriveRepository } = require('./lib/driveRepository');
 const { makeDrivePlayback } = require('./lib/drivePlayback');
 
@@ -246,7 +247,7 @@ app.use(helmet({
 }));
 
 function allowDrivePicker(req) {
-  return driveConfig && ['/library.html', '/library.html/'].includes(req.path.toLowerCase());
+  return driveConfig && ['/library.html', '/library.html/', PICKER_PATH, PICKER_PATH + '/'].includes(req.path.toLowerCase());
 }
 
 app.use((req, res, next) => {
@@ -1260,6 +1261,7 @@ const drive = driveConfig && makeDrive({
   },
 });
 const drivePlayback = makeDrivePlayback({ drive, rooms, secure: driveConfig?.origin.startsWith('https:') ?? !RUNNING_WITHOUT_HTTPS, logger });
+const androidDrivePicker = drive && makeAndroidDrivePicker(drive);
 
 function handleDrive(action) {
   return async (req, res) => {
@@ -1288,8 +1290,8 @@ async function requireDriveAccount(req, res, next) {
   }
 }
 
-async function driveSessionIsCurrent(req, ownerId) {
-  const session = await new Promise((resolve, reject) => req.sessionStore.get(req.sessionID,
+async function driveSessionIsCurrent(req, ownerId, sessionId = req.sessionID) {
+  const session = await new Promise((resolve, reject) => req.sessionStore.get(sessionId,
     (err, session) => err ? reject(err) : resolve(session)));
   return session?.userId === ownerId && !!(await db.findUserById(ownerId));
 }
@@ -1369,6 +1371,42 @@ app.post('/api/drive/android/complete', requireDrive, requireSameOrigin, require
 app.post('/api/drive/android/import', requireDrive, requireSameOrigin, requireDriveAccount, requireDriveAndroid, handleDrive(async (req, res) => {
   const ownerId = req.session.userId;
   res.json(await drive.mutate(ownerId, () => drive.importAndroid(ownerId, req.body || {})));
+}));
+
+function requirePickerOrigin(req, res, next) {
+  if (req.get('host') === new URL(driveConfig.origin).host
+    && req.protocol === new URL(driveConfig.origin).protocol.slice(0, -1)
+    && (!req.get('origin') || req.get('origin') === driveConfig.origin)) return next();
+  res.status(403).end();
+}
+
+app.post('/api/drive/android/picker/start', requireDrive, requirePickerOrigin, requireDriveAccount, requireDriveAndroid, handleDrive(async (req, res) => {
+  res.json(await androidDrivePicker.start({ ownerId: req.session.userId, sessionId: req.sessionID }));
+}));
+
+app.post('/api/drive/android/picker/result', requireDrive, requirePickerOrigin, requireDriveAccount, requireDriveAndroid, handleDrive(async (req, res) => {
+  res.json(androidDrivePicker.result({ ownerId: req.session.userId, sessionId: req.sessionID,
+    operation: req.body?.operation, closed: req.body?.closed === true }));
+}));
+
+app.get(PICKER_PATH, requireDrive, requirePickerOrigin, (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
+  const browserKey = androidDrivePicker.claim(req.get('content-language'));
+  // La clave se genera en base64url y nunca se incluye en la URL.
+  res.type('html').send(`<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+${browserKey ? `<meta name="drive-picker-key" content="${browserKey}">` : ''}<title>Google Drive · MovieNight</title>
+<link rel="stylesheet" href="/android-drive-picker.css">
+<script src="/js/google-picker.js" defer></script><script src="/js/android-drive-picker.js" defer></script></head>
+<body><main><h1>Google Drive</h1><p id="status" role="status">Abriendo el selector de videos…</p>
+<a id="return" hidden href="com.isra16.movienight.drive-picker://return">Volver a MovieNight</a>
+</main></body></html>`);
+});
+
+app.post(PICKER_PATH, requireDrive, requirePickerOrigin, handleDrive(async (req, res) => {
+  if (req.get('origin') !== driveConfig.origin || !req.is('application/json')) return res.status(403).end();
+  res.json(await androidDrivePicker.browser(req.body?.key, req.body || {},
+    (sessionId, ownerId) => driveSessionIsCurrent(req, ownerId, sessionId)));
 }));
 
 app.get('/api/drive/items/:id/thumbnail', requireDrive, requireDriveAccount, handleDrive(async (req, res) => {

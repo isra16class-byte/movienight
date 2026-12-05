@@ -87,6 +87,17 @@ Las pruebas con dos dobles de Google también cubren la renovación de credencia
 - Se comprobó la protección de salas en las pruebas automáticas. El consentimiento real en el Infinix volvió a enlazar la misma cuenta de Google y conservó su catálogo.
 - R2 estaba deshabilitado y no había cintas en disco local para probar esos orígenes con archivos reales. Se conservó la app habitual del teléfono y se trabajó sobre el piloto de 3001.
 
+## Selector web integrado en Android
+
+«Agregar videos → Google Drive» usa Auth Tab, una modalidad de Android Custom Tabs con retorno de navegación. Con una conexión vigente, el backend obtiene el token con el alcance `drive.file` para Google Picker. Si Google requiere reconectar, la app usa la autorización nativa existente sin solicitar un cambio de cuenta y vuelve a abrir el selector al terminar. Se mantienen las restricciones de las salas que usan Mi Drive.
+
+La app inicia la operación con su propia sesión. La pestaña canjea un permiso de un solo uso en la cabecera `Content-Language` del origen de Drive y recibe acceso temporal para esa selección. El servidor comprueba la sesión y la conexión al obtener el token e importar. La navegación de regreso solo despierta a Android. El resultado verificado contiene un estado y recuentos, y la Biblioteca recarga «Mis videos». Las revisiones de archivos que ya existen se confirman desde la Biblioteca web.
+
+### Validación del selector integrado
+
+- En `movienight-drive-piloto` (3001) y el Infinix X6871, se abrió Picker varias veces con la misma conexión vigente y sin pantallas de consentimiento. Cancelar dentro de Picker y cerrar la pestaña con Atrás regresaron a Biblioteca. Un fallo de canje activó el respaldo nativo. Se seleccionaron y procesaron dos MP4 existentes y la Biblioteca mostró «Ya estaban en Mi Drive: 2».
+- Pasaron `npm run lint`, 301 pruebas de backend y 606 pruebas unitarias de Android. Quedó omitida la migración que requiere un PostgreSQL desechable. El alta de un archivo nuevo y la reconexión tras una revocación se cubrieron con datos de prueba. Se conservó la conexión real del piloto durante la prueba en el teléfono.
+
 ## Plan original del piloto compartido
 
 Google Drive será una fuente adicional de la biblioteca. La primera versión permitirá agregar un video que ya esté en Drive, crear una sala con él y usarlo en «Cambiar cinta». Una segunda versión permitirá subir desde el equipo con Drive como destino. Las dos se pueden desarrollar y probar en local mientras se decide el hosting.

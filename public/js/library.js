@@ -330,7 +330,6 @@ let activeSource = 'all';
 let driveAccount;
 let driveBusy = false;
 let loadGeneration = 0;
-let pickerLoader;
 
 function emptyTapes(message) {
   const li = document.createElement('li');
@@ -538,51 +537,11 @@ async function deleteTape(tape, button) {
   }
 }
 
-function loadGooglePicker() {
-  if (pickerLoader) return pickerLoader;
-  pickerLoader = new Promise((resolve, reject) => {
-    const script = document.createElement('script');
-    let expired = false;
-    const timeout = setTimeout(fail, 12_000);
-    function fail() {
-      expired = true;
-      clearTimeout(timeout);
-      script.remove();
-      reject(new Error('No se pudo abrir el selector de Google Drive. Intenta de nuevo.'));
-    }
-    const load = () => {
-      if (expired) return;
-      window.gapi.load('picker', { callback: () => { clearTimeout(timeout); resolve(window.google.picker); }, onerror: fail });
-    };
-    if (window.gapi) { load(); return; }
-    script.src = 'https://apis.google.com/js/api.js';
-    script.onload = load;
-    script.onerror = fail;
-    document.head.append(script);
-  }).catch((err) => { pickerLoader = null; throw err; });
-  return pickerLoader;
-}
-
 async function postDrive(action, body = {}) {
   const response = await fetch(`/api/drive/${action}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   const data = await response.json();
   if (!response.ok) throw Object.assign(new Error(data.error || 'No se pudo acceder a Drive.'), { code: data.code, confirmation: data.confirmation });
   return data;
-}
-
-function pickVideo(picker, options) {
-  return new Promise((resolve) => {
-    const view = new picker.DocsView(picker.ViewId.DOCS_VIDEOS).setMode(picker.DocsViewMode.LIST);
-    const dialog = new picker.PickerBuilder().addView(view).setSelectableMimeTypes('video/mp4')
-      .setAppId(options.appId).setDeveloperKey(options.developerKey).setOAuthToken(options.accessToken)
-      .setOrigin(location.origin).setLocale('es')
-      .setCallback((result) => {
-        if (![picker.Action.PICKED, picker.Action.CANCEL].includes(result.action)) return;
-        dialog.setVisible(false);
-        resolve(result.action === picker.Action.PICKED ? result.docs || [] : []);
-      }).enableFeature(picker.Feature.MULTISELECT_ENABLED).build();
-    dialog.setVisible(true);
-  });
 }
 
 async function withDriveAction(trigger, action) {

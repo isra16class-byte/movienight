@@ -11,6 +11,7 @@ const { isRoomOwner } = require('../lib/hostAuth');
 const { runMigrations } = require('../lib/db');
 const { makeDriveRepository } = require('../lib/driveRepository');
 const { makeDrive, libraryReturnPath } = require('../lib/drive');
+const { PICKER_PATH } = require('../lib/androidDrivePicker');
 const { readDriveConfig } = require('../lib/driveConfig');
 const { hydrateRoom, serializeRoom } = require('../lib/roomStore');
 const uploads = require('../lib/uploadReference');
@@ -347,7 +348,7 @@ test('rutas de biblioteca: IDs ajenos y del piloto no sirven para crear, cambiar
     section("app.post('/room/:id/change-video-from-upload'", "app.post('/room/:id/upload-subtitle'"),
     section("app.get('/api/library'", "app.delete('/api/uploads/:filename'"),
   ].join('\n'), {
-    app, rooms, drive, DriveError: require('../lib/drive').DriveError, defaultVideoSource: 'local',
+    app, rooms, drive, PICKER_PATH, DriveError: require('../lib/drive').DriveError, defaultVideoSource: 'local',
     requireAccountToCreateRoom: (_req, _res, next) => next(),
     requireUploadAuth: (_req, _res, next) => next(), requireLibraryAuth: (_req, _res, next) => next(),
     requireSameOrigin, isRoomOwner,

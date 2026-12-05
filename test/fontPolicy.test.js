@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const helmet = require('helmet');
+const { PICKER_PATH } = require('../lib/androidDrivePicker');
 
 test('CSP real: estilos y fuentes solo locales, conservando R2 y la prohibición de inline', () => {
   const source = fs.readFileSync(path.join(__dirname, '../server.js'), 'utf8').replace(/\r\n/g, '\n');
@@ -18,7 +19,7 @@ test('CSP real: estilos y fuentes solo locales, conservando R2 y la prohibición
       setHeader: (name, value) => headers.set(name.toLowerCase(), value),
       removeHeader: name => headers.delete(name.toLowerCase()),
     }, () => {}) },
-      helmet, driveConfig,
+      helmet, driveConfig, PICKER_PATH,
       RUNNING_WITHOUT_HTTPS: false,
       r2CspOrigins: { connectSrc: ['https://storage.test'], mediaSrc: ['https://video.test'] },
     });
@@ -33,4 +34,6 @@ test('CSP real: estilos y fuentes solo locales, conservando R2 y la prohibición
   assert.doesNotMatch(csp, /google\.com/);
   assert.doesNotMatch(headersFor('/library.html', null), /google\.com/);
   assert.match(headersFor('/library.html', {}), /frame-src [^;]+https:\/\/docs.google.com/);
+  assert.match(headersFor(PICKER_PATH, {}), /frame-src [^;]+https:\/\/docs.google.com/);
+  assert.doesNotMatch(headersFor(PICKER_PATH, null), /google\.com/);
 });
