@@ -1399,6 +1399,11 @@ ${browserKey ? `<meta name="drive-picker-key" content="${browserKey}">` : ''}<ti
 <link rel="stylesheet" href="/android-drive-picker.css">
 <script src="/js/google-picker.js" defer></script><script src="/js/android-drive-picker.js" defer></script></head>
 <body><main><h1>Google Drive</h1><p id="status" role="status">Abriendo el selector de videos…</p>
+<div id="picker-review" hidden>
+  <button type="button" id="picker-import">Importar a Mi Drive</button>
+  <button type="button" id="picker-more">Elegir otro MP4</button>
+  <button type="button" id="picker-cancel">Cancelar</button>
+</div>
 <a id="return" hidden href="com.isra16.movienight.drive-picker://return">Volver a MovieNight</a>
 </main></body></html>`);
 });

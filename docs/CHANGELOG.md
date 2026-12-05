@@ -3,6 +3,7 @@
 ## 2026-12-05 — Selector web de Mi Drive para Android
 
 - El piloto de Android abre Google Picker en una pestaña integrada desde «Agregar videos». La pestaña usa la autorización renovable de Mi Drive y admite seleccionar hasta 20 MP4 a la vez. El selector nativo sigue disponible como respaldo.
+- En pantallas táctiles, si Google Picker entrega un solo MP4, la pestaña permite elegir otro e importar el grupo una sola vez. La cancelación descarta la selección pendiente.
 - El backend vincula cada operación a la sesión y a la conexión vigentes de MovieNight. La pestaña canjea un permiso de corta duración en una cabecera HTTP y Android consulta el resultado directamente al servidor. La cancelación cierra la operación sin abrir otro selector.
 - La Biblioteca web comparte la carga de Picker con la página de Android y conserva el diseño restaurado en `1e93dc8`. [Flujo y validación del piloto](PLAN-GOOGLE-DRIVE.md#selector-web-integrado-en-android)
 

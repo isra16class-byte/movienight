@@ -2,3 +2,16 @@
 .picker-dialog-content.picker-frame {
   height: 100%;
 }
+
+#picker-review:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+#picker-review button {
+  min-height: 44px;
+  padding-inline: 0.75rem;
+  font: inherit;
+}
