@@ -1,5 +1,13 @@
 # 📝 Changelog (activo) — MovieNight
 
+## 2026-12-04 — Biblioteca y sala adaptables
+
+- Desde Inicio, el enlace «Biblioteca» usa una claqueta y el campo para unirse tiene una etiqueta accesible. En la Biblioteca, una barra reúne búsqueda, filtros por origen, orden y vistas de portadas y lista. En pantallas estrechas el catálogo usa una columna. Cada cinta indica su origen y muestra una alternativa si faltan la miniatura o la duración.
+- La Biblioteca muestra la cuenta y el estado de Mi Drive. La gestión de la conexión está en un menú. «Agregar videos» conserva el selector de Google Drive para varios MP4 y la subida desde el equipo. Crear una sala sigue admitiendo contraseña opcional. Al abrir el catálogo desde una sala, «Usar en esta sala» confirma el cambio para empezar la nueva cinta desde cero y en pausa.
+- El chat plegable queda junto al reproductor en escritorio y debajo en móvil. Junto al nombre de la sala, «Copiar invitación» confirma el copiado. La cinta actual, el cambio para el anfitrión, los participantes y los subtítulos tienen controles identificables. Los estados de reproducción y conexión se indican con texto.
+- Las miniaturas de Mi Drive siguen sujetas a la sesión de su dueño. El título privado viaja con `room-data` y `video-changed` dentro de la sala admitida, junto con la versión de la cinta. El catálogo y la reproducción conservan sus controles de acceso.
+- `npm run lint` pasó. `npm test` registró 296 pruebas correctas y una omitida que requiere PostgreSQL desechable. Las comprobaciones en Chrome con backend local cubrieron escritorio y móvil, temas claro y oscuro, títulos largos, teclado y foco, búsqueda, filtros, orden, ambas vistas, chat entre anfitrión e invitado, invitación, subtítulos y cambio de cinta desde cero en pausa. Se usaron cintas de prueba locales y un registro simulado de R2. La importación con Google Picker se probó con dobles en esta ronda. La validación anterior con cuentas de Drive reales figura en la entrada siguiente.
+
 ## 2026-12-04 — Mi Drive por usuario
 
 - El videoclub permite conectar, importar, quitar y volver a conectar Google Drive por cuenta. La selección de una cinta privada explica el acceso de invitados antes de confirmar.

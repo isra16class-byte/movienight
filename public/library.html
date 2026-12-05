@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
-<title>MovieNight — Biblioteca 📼</title>
+<title>MovieNight — Biblioteca</title>
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
 <meta name="theme-color" content="#170b27">
@@ -16,18 +16,18 @@
 <script src="/js/sw-register.js"></script>
 </head>
 <body>
-<div class="vhs-scene">
+<div class="vhs-scene library-scene">
   <div class="horizon"><div class="sun"></div><div class="grid"></div></div>
   <div class="floaters floaters-vhs">
-    <span class="floater">📼</span>
-    <span class="floater">💿</span>
-    <span class="floater">📀</span>
-    <span class="floater">🎞️</span>
-    <span class="floater">🎞️</span>
-    <span class="floater">📼</span>
+    <svg class="floater mn-icon" aria-hidden="true"><use href="/icons/controls.svg#cassette"></use></svg>
+    <svg class="floater mn-icon" aria-hidden="true"><use href="/icons/controls.svg#disc"></use></svg>
+    <svg class="floater mn-icon" aria-hidden="true"><use href="/icons/controls.svg#disc"></use></svg>
+    <svg class="floater mn-icon" aria-hidden="true"><use href="/icons/controls.svg#library"></use></svg>
+    <svg class="floater mn-icon" aria-hidden="true"><use href="/icons/controls.svg#library"></use></svg>
+    <svg class="floater mn-icon" aria-hidden="true"><use href="/icons/controls.svg#cassette"></use></svg>
   </div>
 
-  <main class="deck deck-wide">
+  <main class="deck deck-wide library-deck">
     <span class="deck-corner tl"></span>
     <span class="deck-corner tr"></span>
     <span class="deck-corner bl"></span>
@@ -37,40 +37,59 @@
     <div class="account-bar" id="accountBar"></div>
 
     <a href="/" class="back-link" id="backLink">◂ Volver</a>
-    <p class="eyebrow-osd">▸ REWIND · PLAY · REC ◂</p>
-    <h1 class="marquee-title marquee-title-library" id="libTitle">BIBLIOTECA DE CINTAS</h1>
-    <p class="tagline" id="libTagline">Elige una cinta para crear una sala.</p>
-
-    <div class="new-upload hidden-by-default" id="newUploadWrap">
-      <label class="tape-slot tracking-glitch" for="newTapeFile">
-        <span class="tape-slot-icon">📼</span>
-        <span id="newTapeFileName">O inserta una cinta nueva para esta sala</span>
-        <input type="file" id="newTapeFile" accept="video/*" hidden>
-      </label>
+    <div class="library-heading">
+      <div>
+        <h1 class="marquee-title marquee-title-library" id="libTitle">Biblioteca</h1>
+        <p class="tagline" id="libTagline">Elige una cinta para crear una sala.</p>
+      </div>
+      <details class="catalog-menu">
+        <summary class="catalog-btn catalog-primary">＋ Agregar videos</summary>
+        <div class="catalog-menu-items">
+          <button class="catalog-btn" type="button" id="addDrive" hidden>Google Drive</button>
+          <a class="catalog-btn" href="/#dropLabel" id="uploadFromHome">Subir desde el dispositivo</a>
+          <button class="catalog-btn" type="button" id="uploadFromRoom" hidden>Subir desde el dispositivo</button>
+        </div>
+      </details>
+    </div>
+    <div class="new-upload" id="newUploadWrap" hidden>
+      <input type="file" id="newTapeFile" accept="video/*" hidden>
+      <div id="newTapeFileName"></div>
       <div class="tape-progress" id="newTapeProgressWrap"><div class="tape-progress-bar" id="newTapeProgressBar"></div></div>
-      <div id="newTapeStatus" class="status-line"></div>
+      <div id="newTapeStatus" class="status-line" role="status"></div>
     </div>
 
     <section class="my-drive" id="myDrive" aria-labelledby="myDriveTitle" hidden>
-      <h2 id="myDriveTitle">Mi Drive</h2>
       <p id="driveConnectionStatus" role="status"></p>
       <div class="catalog-actions">
         <button class="catalog-btn" type="button" id="signInDrive" hidden>Iniciar sesión</button>
         <button class="catalog-btn" type="button" id="connectDrive" hidden>Conectar Google Drive</button>
-        <button class="catalog-btn" type="button" id="addDrive" hidden>Agregar MP4</button>
-        <button class="catalog-btn" type="button" id="disconnectDrive" hidden>Desconectar</button>
-        <button class="catalog-btn" type="button" id="replaceDrive" hidden>Cambiar cuenta de Google</button>
+        <details class="catalog-menu" id="driveMenu" hidden>
+          <summary class="catalog-btn">Gestionar Mi Drive</summary>
+          <div class="catalog-menu-items">
+            <button class="catalog-btn" type="button" id="disconnectDrive" hidden>Desconectar</button>
+            <button class="catalog-btn" type="button" id="replaceDrive" hidden>Cambiar cuenta de Google</button>
+          </div>
+        </details>
       </div>
+      <h2 id="myDriveTitle">Mi Drive</h2>
       <p id="driveImportStatus" role="status"></p>
     </section>
     <div class="catalog-toolbar">
       <div class="catalog-actions" id="catalogFilters" role="group" aria-label="Filtrar por origen" hidden></div>
+      <div class="catalog-controls">
+        <input type="search" id="catalogSearch" aria-label="Buscar cintas" placeholder="Buscar cintas">
+        <label>Orden <select id="catalogSort"><option value="recent">Más recientes</option><option value="title">Nombre</option></select></label>
+        <div class="catalog-actions" id="catalogViews" role="group" aria-label="Vista de la biblioteca">
+          <button type="button" class="catalog-btn" data-view="grid" aria-pressed="true">Portadas</button>
+          <button type="button" class="catalog-btn" data-view="list" aria-pressed="false">Lista</button>
+        </div>
+      </div>
     </div>
     <div class="catalog-notices">
       <p id="catalogStatus" role="status" aria-live="polite"></p>
       <button class="catalog-btn" type="button" id="retryCatalog" hidden>Actualizar biblioteca</button>
     </div>
-    <ul class="tape-list" id="tapeList" aria-busy="true">
+    <ul class="tape-list catalog-grid" id="tapeList" aria-label="Cintas" aria-busy="true">
       <li class="library-loading">Cargando cintas...</li>
     </ul>
   </main>

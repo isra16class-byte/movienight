@@ -400,8 +400,6 @@ body > .picker-dialog {
 
 @media (max-width: 480px) {
   .catalog-toolbar { flex-direction: column; align-items: stretch; }
-  #tapeList .tape-item { display: grid; grid-template-columns: auto minmax(0, 1fr); }
-  #tapeList .tape-item-actions { grid-column: 2; flex-wrap: wrap; }
   /* El padding-top base (46px) deja lugar al contador REC (arriba a la derecha, position:absolute);
      achicarlo con clamp() en vez de dejarlo fijo libera más alto en pantallas bajas sin llegar a
      superponerse con el contador (que mide ~34px desde arriba). */
@@ -778,47 +776,6 @@ video { width: 100%; height: 100%; display: block; background: black; }
   position: relative;
   overflow: hidden;
 }
-.side .floaters { opacity: 0.5; }
-
-.side-header { padding: 14px 16px 12px; border-bottom: 1px solid var(--line); }
-/* Cuando el grupo código+Salir se muda entre este contenedor y el de la pestaña "Sala" (ver JS
-   `placeCodeSalirGroup` en room.html), el que se queda sin el grupo se oculta con display:none
-   desde ahí mismo — no con :empty, porque le quedan nodos de texto (indentación del HTML) que
-   hacen que el navegador nunca lo considere realmente vacío. Este :empty se deja como respaldo
-   inofensivo por si el JS no llegó a correr todavía. */
-.side-header:empty { display: none; }
-
-/* Contador estilo OSD de videocasetera */
-.osd-counter {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  background: #0c0616;
-  padding: 8px 10px;
-}
-.osd-counter .rec-dot { background: var(--pink); }
-.osd-counter-code {
-  flex: 1;
-  font-family: var(--font-osd);
-  font-size: 20px;
-  letter-spacing: 0.1em;
-  color: var(--cyan);
-  text-shadow: 0 0 8px rgba(0, 229, 255, 0.55);
-}
-.osd-counter-copy {
-  border: none;
-  background: transparent;
-  color: var(--pink);
-  font-size: 12px;
-  padding: 4px 8px;
-  cursor: pointer;
-  font-family: var(--font-body);
-  font-weight: 600;
-}
-.osd-counter-copy:hover { text-decoration: underline; }
-
 .tabs { display: flex; border-bottom: 1px solid var(--line); }
 .tabs button {
   flex: 1; background: none; border: none; color: var(--text-muted);
@@ -1358,60 +1315,7 @@ video { width: 100%; height: 100%; display: block; background: black; }
 /* ---------- Biblioteca embebida: subir cinta nueva directo a una sala activa ---------- */
 .new-upload { margin-bottom: 8px; padding-bottom: 8px; border-bottom: 1px dashed var(--line); }
 
-/* ---------- Botón salir (sala) ----------
-   Antes era un botón de outline genérico (borde rosa, texto rosa, se invertía en hover) que no
-   tenía nada que ver con la estética "videoclub VHS" del resto de la sala. Ahora está pensado como
-   un botón de "eyectar cinta" de videocasetera: fondo oscuro tipo panel físico, relieve sutil,
-   ícono en su propio circulito, glow rosa que se intensifica en hover, y un "click" físico (se hunde
-   un poco) al presionar — buscando que se sienta como un botón real, no un link con borde. */
-.side-actions { margin-top: 10px; }
-.leave-btn {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  border: 1px solid var(--pink);
-  background: linear-gradient(180deg, #2a0f22, #1a0714);
-  color: var(--pink);
-  padding: 9px 0;
-  border-radius: var(--radius-md);
-  cursor: pointer;
-  font-family: var(--font-osd);
-  font-size: 15px;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  box-shadow: 0 0 0 rgba(255, 46, 154, 0), inset 0 1px 0 rgba(255,255,255,0.04);
-  transition: box-shadow 0.15s ease, background 0.15s ease, transform 0.1s ease, color 0.15s ease;
-}
-.leave-btn-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  background: var(--pink-dim);
-  font-size: 12px;
-  filter: saturate(1.2);
-}
-.leave-btn:hover {
-  background: linear-gradient(180deg, #3a1230, #230a1c);
-  box-shadow: 0 0 14px rgba(255, 46, 154, 0.45), inset 0 1px 0 rgba(255,255,255,0.06);
-  color: #ffd7ee;
-}
-.leave-btn:active {
-  transform: translateY(1px) scale(0.99);
-  box-shadow: 0 0 6px rgba(255, 46, 154, 0.3), inset 0 1px 3px rgba(0,0,0,0.4);
-}
-
 /* ---------- Botones de salto ±10s (host) ---------- */
-/* Rediseño: antes eran botones rectangulares planos con emoji de flechas dobles (⏪/⏩), que
-   quedaban desentonados con el resto de la interfaz (todo monocromo con glow de neón, sin
-   emojis a color). Ahora son círculos tipo "chip" con un ícono de flecha circular (↺/↻, texto
-   plano — no emoji, así que no salen a color) y el "10" debajo en la fuente OSD, mismo lenguaje
-   visual que el contador de sala (.osd-counter). Cada botón brilla en rosa (línea de host) y
-   pasa a cian al tocarlo, como el resto de los controles interactivos. */
 /* Antes: fila de botones circulares sueltos, flotando sobre el video (solo ±10s + fullscreen).
    Ahora .host-controls es la barra de reproducción completa del host — reemplaza a los controles
    nativos del navegador (player.controls ya no se activa nunca, ver room.html), así que necesita
@@ -1474,17 +1378,8 @@ video { width: 100%; height: 100%; display: block; background: black; }
   flex-shrink: 0; white-space: nowrap; min-width: 78px; text-align: center;
 }
 
-/* ---------- Panel de host: cambiar cinta + subtítulos ---------- */
+/* ---------- Panel de host: subtítulos ---------- */
 .host-panel { padding: 12px; border-top: 1px solid var(--line); margin-top: auto; }
-.change-video-link {
-  display: flex; align-items: center; justify-content: center; gap: 8px;
-  background: var(--pink-dim); color: var(--pink); border: 1px solid var(--pink);
-  text-align: center; padding: 10px; border-radius: var(--radius-sm);
-  font-family: var(--font-body); font-size: 12px; font-weight: 600;
-  text-decoration: none; cursor: pointer;
-}
-.change-video-link:hover { background: var(--pink); color: #1a0310; }
-
 .subtitle-upload { margin-top: 10px; }
 .subtitle-upload label {
   display: flex; align-items: center; justify-content: center; gap: 8px;
@@ -1493,7 +1388,7 @@ video { width: 100%; height: 100%; display: block; background: black; }
   font-family: var(--font-body); font-size: 12px; font-weight: 600;
 }
 .subtitle-upload label:hover { border-color: var(--cyan); }
-.subtitle-upload input { display: none; }
+.subtitle-upload:focus-within label { outline: 2px solid var(--cyan); outline-offset: 3px; }
 .subtitle-status {
   margin-top: 6px; text-align: center; font-family: var(--font-osd);
   font-size: 13px; color: var(--text-muted); min-height: 16px;
@@ -1861,6 +1756,250 @@ video { width: 100%; height: 100%; display: block; background: black; }
 
 .marquee-title-admin { font-size: clamp(22px, 4.6vw, 30px); }
 .marquee-title-library { font-size: clamp(24px, 5vw, 34px); }
+
+.mn-icon {
+  width: 1.15em;
+  height: 1.15em;
+  vertical-align: -.19em;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+:is(button, a, input, select, summary, [contenteditable]):focus-visible,
+.seek-bar[role="slider"]:focus-visible,
+.tape-slot:focus-within {
+  outline: 2px solid var(--cyan);
+  outline-offset: 3px;
+}
+
+.visually-hidden-file {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.library-scene {
+  align-items: flex-start;
+  color-scheme: dark;
+  color: var(--text);
+}
+.deck.library-deck {
+  width: min(100%, 1120px);
+  max-height: none;
+  padding: clamp(40px, 6dvh, 68px) clamp(14px, 4vw, 44px) 24px;
+  overflow: visible;
+}
+.library-deck .account-bar { margin-bottom: 12px; }
+.library-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 20px;
+  flex-wrap: wrap;
+  margin: 8px 0;
+}
+.deck.library-deck :is(.marquee-title, .tagline) { text-align: left; }
+.deck.library-deck .tagline { margin: 6px 0 0; }
+.library-deck .my-drive {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 8px 0 14px;
+}
+.library-deck .my-drive[hidden] { display: none; }
+.library-deck .my-drive h2 { order: -1; margin: 0; font: 600 1rem var(--font-body); }
+.library-deck .my-drive p { margin: 0; overflow-wrap: anywhere; }
+.library-deck #driveImportStatus { flex-basis: 100%; }
+.library-deck #driveImportStatus:empty { display: none; }
+.catalog-menu { position: relative; }
+.catalog-menu[open] { z-index: 2; }
+.catalog-menu summary { list-style: none; }
+.catalog-menu summary::-webkit-details-marker { display: none; }
+.catalog-menu-items {
+  position: absolute;
+  inset: calc(100% + 5px) 0 auto auto;
+  width: max-content;
+  max-width: 76vw;
+  display: grid;
+  gap: 5px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 6px;
+  background: var(--bg-panel);
+  box-shadow: 0 8px 24px #0005;
+}
+.catalog-menu-items .catalog-btn { text-align: left; text-decoration: none; }
+.library-deck .catalog-btn,
+.library-deck .tape-item-actions button,
+.catalog-controls :is(input, select) {
+  min-height: 42px;
+  border-radius: 7px;
+  font: 600 .875rem var(--font-body);
+  letter-spacing: normal;
+}
+.library-deck .catalog-primary { color: #160d28; background: var(--cyan); border-color: var(--cyan); }
+.library-deck .catalog-toolbar { margin-bottom: 8px; gap: 12px 18px; }
+.catalog-controls { display: flex; flex: 1; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
+.catalog-controls label { display: flex; align-items: center; gap: 6px; font-size: .875rem; }
+.catalog-controls :is(input, select) {
+  border: 1px solid var(--line);
+  color: var(--text);
+  background: var(--bg-panel);
+  padding: 0 10px;
+}
+.catalog-controls input { flex: 1 1 140px; min-width: 0; }
+.catalog-controls input::placeholder { color: var(--text-muted); }
+.library-deck .catalog-grid,
+.library-deck .catalog-list { padding: 0; overflow: visible; }
+.library-deck .catalog-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(215px, 100%), 1fr));
+  align-items: stretch;
+}
+.catalog-grid :is(.library-empty, .library-loading) { grid-column: 1 / -1; }
+.catalog-tape {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px;
+  border-radius: 12px;
+}
+.catalog-grid .catalog-tape {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto 1fr auto;
+}
+.catalog-list .catalog-tape { grid-template-columns: clamp(75px, 16vw, 130px) minmax(0, 1fr) auto; }
+.catalog-tape .tape-item-name { margin: 0 0 4px; white-space: normal; overflow-wrap: anywhere; }
+.catalog-tape .tape-item-meta { font: .8125rem var(--font-body); letter-spacing: normal; }
+.catalog-tape .tape-item-actions { flex-wrap: wrap; }
+.catalog-cover {
+  position: relative;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 16 / 9;
+  min-width: 0;
+  overflow: hidden;
+  border-radius: 7px;
+  color: #f6eaff;
+  background: repeating-linear-gradient(0deg, #0e081850 0 2px, transparent 2px 6px),
+    linear-gradient(145deg, #271b58 12%, #a03580 68%, #e06c43);
+}
+.catalog-tape-drive .catalog-cover { background-color: #334c65; background-blend-mode: multiply, luminosity; }
+.catalog-tape-local .catalog-cover { background-color: #60442f; background-blend-mode: multiply, luminosity; }
+.catalog-cover .mn-icon { width: 34%; height: 55%; }
+.catalog-cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; }
+.catalog-cover.has-thumbnail img { opacity: 1; }
+
+.room-scene { color: var(--text); background: var(--bg); }
+body:has(.room-scene)::after { display: none; }
+.room-scene .screen-wrap {
+  --line: #484752;
+  --line-soft: #34333a;
+  --text: #f5f3fa;
+  --text-muted: #d1ced9;
+  --cyan: #f5f3fa;
+  --pink: #d1ced9;
+  --violet: #868395;
+}
+.room-header, .room-tape, .room-heading, .room-tape-title {
+  display: flex;
+  align-items: center;
+  gap: 6px 12px;
+  min-width: 0;
+}
+.room-header, .room-tape { padding: 4px 14px; border-bottom: 1px solid var(--line); }
+.room-header { justify-content: space-between; }
+.room-heading, .room-tape { flex-wrap: wrap; }
+.room-heading h1 { margin: 0; font-size: clamp(.95rem, 2vw, 1.18rem); white-space: nowrap; }
+.room-tape-title { flex: 0 1 auto; }
+.room-tape-title strong {
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+  font-size: .92rem;
+}
+.room-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 40px;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  font: 600 .875rem var(--font-body);
+  color: var(--text);
+  background: var(--bg-elevated);
+  cursor: pointer;
+  text-decoration: none;
+}
+.room-action[hidden], .room-feedback:empty { display: none; }
+.room-action:hover, .room-action[aria-pressed="true"] { border-color: var(--cyan); }
+.room-feedback { color: var(--text-muted); font-size: .8125rem; }
+.room-scene .side { width: clamp(295px, 29vw, 390px); }
+.room-scene .tabs { flex: 0 0 auto; }
+.room-scene .tabs button { min-height: 44px; }
+.room-scene .tabs button:focus-visible { outline-offset: -3px; }
+.room-scene .screen-row.side-collapsed { flex-direction: column; }
+.room-scene .side-collapsed .side { width: 100%; flex: 0 0 auto; border-left: 0; border-top: 1px solid var(--line); }
+.room-scene .side-collapsed .main { flex: 1; min-height: 0; }
+.room-scene .side-collapsed .screen-wrap { max-height: none; min-height: 0; aspect-ratio: auto; }
+.room-scene .host-badge { background: #252333; }
+.room-scene .viewers-badge { color: #f4e9ff; }
+.room-scene .screen-wrap :is(.host-controls, .local-controls):focus-within {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+@media (max-width: 560px) {
+  .library-deck .catalog-grid { grid-template-columns: minmax(0, 1fr); }
+  .catalog-list .catalog-tape { grid-template-columns: 90px minmax(0, 1fr); }
+  .catalog-list .tape-item-actions { grid-column: 2; }
+  .catalog-controls { width: 100%; }
+  .catalog-controls input { flex-basis: 100%; }
+  .library-heading .catalog-menu-items { inset-inline: 0 auto; }
+  .room-header, .room-tape { padding-inline: 8px; }
+}
+
+@media (max-width: 820px) {
+  .room-scene { min-height: 285px; }
+  .room-scene .screen-row { flex-direction: column; }
+  .room-scene .main { flex: 1; min-height: 100px; }
+  .room-scene .screen-wrap { max-height: none; aspect-ratio: auto; }
+  .room-scene .side { width: 100%; flex: 0 1 39%; min-height: 0; border-left: 0; border-top: 1px solid var(--line); }
+  .room-scene .side-collapsed .side { flex: 0 0 auto; }
+  html.keyboard-open .room-scene .side { flex-basis: 58%; }
+  html.keyboard-open .room-scene .main { min-height: 65px; }
+  html.keyboard-open .room-scene .screen-wrap { min-height: 0; }
+}
+
+@media (prefers-color-scheme: light) {
+  .library-scene, .room-scene {
+    color-scheme: light;
+    --bg: #f4edf9;
+    --bg-panel: #fffaff;
+    --bg-elevated: #faefff;
+    --line: #9175a8;
+    --line-soft: #ceb9df;
+    --text: #261433;
+    --text-muted: #594466;
+    --pink: #a21865;
+    --pink-dim: #f6ddeb;
+    --cyan: #006475;
+  }
+  .library-scene .deck { background: var(--bg-panel); }
+  .library-deck .catalog-primary { color: #fff; }
+  .library-scene .horizon { opacity: .45; }
+}
 .marquee-title-legal { font-size: clamp(20px, 4.5vw, 28px); }
 .marquee-title-reset { font-size: clamp(22px, 5vw, 30px); }
 
@@ -1904,12 +2043,6 @@ video { width: 100%; height: 100%; display: block; background: black; }
 .floaters-index .floater:nth-child(16) { left: 62%; font-size: 26px; animation-duration: 8s; animation-delay: -11s; }
 .floaters-index .floater:nth-child(17) { left: 40%; font-size: 42px; animation-duration: 13.5s; animation-delay: -4.5s; }
 .floaters-index .floater:nth-child(18) { left: 97%; font-size: 35px; animation-duration: 9.5s; animation-delay: -6s; }
-.floaters-room .floater:nth-child(1) { left: 6%; font-size: 18px; animation-duration: 9s; animation-delay: -2s; }
-.floaters-room .floater:nth-child(2) { left: 22%; font-size: 14px; animation-duration: 11s; animation-delay: -5s; }
-.floaters-room .floater:nth-child(3) { left: 40%; font-size: 20px; animation-duration: 8s; animation-delay: -7s; }
-.floaters-room .floater:nth-child(4) { left: 58%; font-size: 15px; animation-duration: 10s; animation-delay: -3s; }
-.floaters-room .floater:nth-child(5) { left: 75%; font-size: 18px; animation-duration: 12s; animation-delay: -6s; }
-.floaters-room .floater:nth-child(6) { left: 90%; font-size: 16px; animation-duration: 9.5s; animation-delay: -1s; }
 
 /* Colores de nombre de usuario (antes style="color:..." inline armado en room.js). room.js asigna
    --user-color con elemento.style.setProperty(...), que una CSP sin 'unsafe-inline' en styleSrc sí
@@ -1919,3 +2052,11 @@ video { width: 100%; height: 100%; display: block; background: black; }
 .viewer-name { color: var(--user-color); }
 #messages .msg .msg-user { color: var(--user-color); }
 .danmaku-item .danmaku-user { color: var(--user-color); }
+
+@media (prefers-color-scheme: light) {
+  .room-scene .viewer-name,
+  .room-scene #messages .msg .msg-user,
+  .room-scene #messages .msg .reply-quote .reply-quote-user {
+    color: color-mix(in srgb, var(--user-color, var(--cyan)) 42%, var(--text));
+  }
+}

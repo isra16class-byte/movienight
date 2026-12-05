@@ -1906,7 +1906,8 @@ app.post('/create-room-from-upload', requireSameOrigin, requireAccountToCreateRo
 });
 
 function roomVideoPayload(room) {
-  return { videoFile: room.videoFile, source: room.driveVideo ? 'drive' : undefined, videoVersion: room.videoVersion };
+  return { videoFile: room.videoFile, source: room.driveVideo ? 'drive' : undefined, videoVersion: room.videoVersion,
+    videoTitle: roomVideoTitle(room) };
 }
 
 function emitRoomData(socket, roomId, room) {
@@ -1922,7 +1923,7 @@ async function commitVideoChange(req, room, expectedVersion, selection, auth) {
     throw new DriveError(409, 'La cinta ya cambió o hay un cambio en curso. Volvé a elegir.');
   }
   const next = { ...selection, videoVersion: expectedVersion + 1, videoPosition: { time: 0, paused: true } };
-  const changedMsg = { system: true, avatarId: null, text: `📼 Cambiaron la cinta: ${roomVideoTitle(next)}` };
+  const changedMsg = { system: true, avatarId: null, text: `Cambiaron la cinta: ${roomVideoTitle(next)}` };
   const snapshot = { ...room, ...next, chatHistory: [...room.chatHistory] };
   pushChatHistory(snapshot, changedMsg);
   room.videoChangePending = true;
@@ -2496,7 +2497,7 @@ io.on('connection', (socket) => {
     // change-video/change-video-from-upload.
     if (!room.initialVideoAnnounced) {
       room.initialVideoAnnounced = true;
-      const loadedMsg = { system: true, avatarId: null, text: `🎬 Cinta cargada: ${roomVideoTitle(room)}` };
+      const loadedMsg = { system: true, avatarId: null, text: `Cinta cargada: ${roomVideoTitle(room)}` };
       pushChatHistory(room, loadedMsg);
       io.to(roomId).emit('chat-message', loadedMsg);
       roomStore.saveRoom(roomId, room); // fire-and-forget: no vale la pena bloquear el join por esto
@@ -2509,7 +2510,7 @@ io.on('connection', (socket) => {
       room.recentDisconnects.delete(socket.userId);
     }
     if (!recent && !alreadyPresent) {
-      const joinedMsg = { system: true, avatarId: null, text: `${socket.username} se unió a la sala 🎬` };
+      const joinedMsg = { system: true, avatarId: null, text: `${socket.username} se unió a la sala` };
       pushChatHistory(room, joinedMsg);
       socket.to(roomId).emit('chat-message', joinedMsg);
     }
@@ -2663,7 +2664,7 @@ io.on('connection', (socket) => {
     const fromName = socket.username;
     const toName = target.username;
     setHost(room, currentRoom, target); // degrada a `socket` (host actual) y promueve a `target`
-    const transferMsg = { system: true, avatarId: null, text: `🎛 ${fromName} le pasó el control remoto a ${toName}` };
+    const transferMsg = { system: true, avatarId: null, text: `${fromName} le pasó el control remoto a ${toName}` };
     pushChatHistory(room, transferMsg);
     io.to(currentRoom).emit('chat-message', transferMsg);
     broadcastViewerList(currentRoom);
@@ -2724,7 +2725,7 @@ io.on('connection', (socket) => {
       const stillConnected = io.sockets.adapter.rooms.get(roomId);
       if (!settings.getSetting('HOST_AUTO_TRANSFER')) {
         if (stillConnected && stillConnected.size > 0) {
-          const noTransferMsg = { system: true, avatarId: null, text: `🎛 ${username} se desconectó: la sala queda sin control remoto hasta que vuelva el host` };
+          const noTransferMsg = { system: true, avatarId: null, text: `${username} se desconectó: la sala queda sin control remoto hasta que vuelva el host` };
           pushChatHistory(room, noTransferMsg);
           io.to(roomId).emit('chat-message', noTransferMsg);
           roomStore.saveRoom(roomId, room); // fire-and-forget: guarda el aviso en el chatHistory
@@ -2733,7 +2734,7 @@ io.on('connection', (socket) => {
         const next = io.sockets.sockets.get([...stillConnected][0]);
         if (next) {
           setHost(room, roomId, next);
-          const autoTransferMsg = { system: true, avatarId: null, text: `🎛 ${next.username || 'Alguien'} ahora tiene el control remoto (el host anterior se desconectó)` };
+          const autoTransferMsg = { system: true, avatarId: null, text: `${next.username || 'Alguien'} ahora tiene el control remoto (el host anterior se desconectó)` };
           pushChatHistory(room, autoTransferMsg);
           io.to(roomId).emit('chat-message', autoTransferMsg);
           broadcastViewerList(roomId);

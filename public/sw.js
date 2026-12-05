@@ -11,7 +11,7 @@
 // en blanco aunque el server esté momentáneamente inalcanzable, pero nunca te
 // deja viendo una sala vieja en caché ni un video pisado por otro.
 
-const CACHE_NAME = 'movienight-shell-v2';
+const CACHE_NAME = 'movienight-shell-v3';
 
 const SHELL_URLS = [
   '/',
@@ -45,6 +45,7 @@ const SHELL_URLS = [
   '/manifest.webmanifest',
   '/icons/icon-192.png',
   '/icons/icon-512.png',
+  '/icons/controls.svg',
 ];
 
 self.addEventListener('install', (event) => {

@@ -32,36 +32,7 @@ function updateOrientationClass() {
 updateOrientationClass();
 window.addEventListener('orientationchange', updateOrientationClass);
 
-// --- Mover código de sala + botón Salir a la pestaña "Sala" solo en celular ---
-// En PC se quedan arriba de las pestañas (posición original). En celular se mudan dentro del
-// panel "Sala" para liberar espacio y que el chat (lo que la gente está escribiendo) tenga más
-// lugar visible en pantallas chicas. Es el mismo nodo del DOM movido de contenedor (no una copia:
-// así los ids (roomCodeText, copyBtn, leaveBtn) siguen siendo únicos y sus listeners no se pierden).
-// Se usa matchMedia sobre el ANCHO (no el alto) para que abrir el teclado (que solo achica el alto
-// visible) nunca dispare un movimiento de por medio — mismo criterio que updateOrientationClass().
-const codeSalirGroup = document.getElementById('codeSalirGroup');
-const sideHeaderDesktop = document.getElementById('sideHeaderDesktop');
-const codeSalirSlotMobile = document.getElementById('codeSalirSlotMobile');
 const mobileLayoutQuery = window.matchMedia('(max-width: 820px)');
-function placeCodeSalirGroup() {
-  const isMobile = mobileLayoutQuery.matches;
-  const target = isMobile ? codeSalirSlotMobile : sideHeaderDesktop;
-  if (codeSalirGroup.parentElement !== target) target.appendChild(codeSalirGroup);
-  // El contenedor que se queda sin el grupo (sideHeaderDesktop en celular, codeSalirSlotMobile en
-  // PC) debería colapsar solo por el CSS `.side-header:empty`, pero eso nunca dispara: al moverse
-  // el grupo con appendChild quedan nodos de texto (los saltos de línea/indentación del HTML) como
-  // hijos, así que el contenedor nunca es realmente ":empty" para el navegador. Resultado: quedaba
-  // una franja vacía con su padding y borde entre el video y las pestañas en celular. Se oculta a
-  // mano en vez de confiar en :empty.
-  sideHeaderDesktop.style.display = isMobile ? 'none' : '';
-  codeSalirSlotMobile.style.display = isMobile ? '' : 'none';
-}
-placeCodeSalirGroup();
-if (mobileLayoutQuery.addEventListener) {
-  mobileLayoutQuery.addEventListener('change', placeCodeSalirGroup);
-} else {
-  mobileLayoutQuery.addListener(placeCodeSalirGroup); // respaldo para navegadores viejos
-}
 
 // --- Achicar el video y ocultar los emojis/barra de volumen mientras se escribe en el chat (celular) ---
 // Pedido del usuario: con el teclado abierto solo se alcanzaba a ver el último mensaje (el que se
@@ -273,12 +244,19 @@ player.addEventListener('ended', resetPlaybackRecovery);
 // --- Fin de recuperación de reproducción ---
 
 document.getElementById('roomCodeText').textContent = roomId;
-document.getElementById('copyBtn').onclick = () => {
-  navigator.clipboard.writeText(location.href);
-  const btn = document.getElementById('copyBtn');
-  const original = btn.textContent;
-  btn.textContent = 'LISTO';
-  setTimeout(() => btn.textContent = original, 1500);
+const copyStatus = document.getElementById('copyStatus');
+let copyStatusTimer;
+document.getElementById('copyBtn').onclick = async () => {
+  const invitation = new URL(`/room/${roomId}`, location.origin).href;
+  clearTimeout(copyStatusTimer);
+  try {
+    await navigator.clipboard.writeText(invitation);
+    copyStatus.textContent = 'Invitación copiada';
+    copyStatusTimer = setTimeout(() => { copyStatus.textContent = ''; }, 4000);
+  } catch {
+    copyStatus.textContent = '';
+    await mnDialog({ title: 'Enlace de invitación', showInput: true, defaultValue: invitation, showCancel: false, okLabel: 'Cerrar' });
+  }
 };
 
 document.getElementById('leaveBtn').onclick = async () => {
@@ -524,7 +502,17 @@ function beginDriveLoad(position, message, expectOffer = true) {
   if (expectOffer) driveLoadTimer = setTimeout(() => showDriveError('temporary'), 20_000);
 }
 
-function selectRoomVideo({ videoFile, source, videoVersion: version, position }, force = false) {
+const currentTape = document.getElementById('currentTape');
+const roomConnection = document.getElementById('roomConnection');
+const hostPauseStatus = document.getElementById('hostPauseStatus');
+
+function updateHostPause(paused) {
+  hostPauseStatus.textContent = !isHost && paused ? 'El anfitrión puso pausa' : '';
+}
+
+function selectRoomVideo({ videoFile, videoTitle, source, videoVersion: version, position }, force = false) {
+  currentTape.textContent = videoTitle || (source === 'drive' ? 'Cinta de Mi Drive' : 'Cinta de la sala');
+  updateHostPause(position?.paused);
   const changed = force || videoVersion !== version || videoSource !== source;
   videoVersion = version;
   videoSource = source;
@@ -545,11 +533,13 @@ function selectRoomVideo({ videoFile, source, videoVersion: version, position },
 }
 
 socket.on('room-data', (data) => {
+  roomConnection.textContent = '';
   selectRoomVideo(data);
   updateSubtitleTrack(data.subtitleFile);
 });
 socket.on('video-changed', (data) => selectRoomVideo({ ...data, position: { time: 0, paused: true } }, true));
 socket.on('disconnect', () => {
+  roomConnection.textContent = 'Reconectando…';
   if (videoSource === 'drive') beginDriveLoad(playbackPosition(), 'Reconectando…', false);
 });
 socket.on('drive-playback-offer', async ({ socketId, ticket, videoVersion: version }) => {
@@ -584,6 +574,8 @@ player.addEventListener('playing', () => {
 });
 // --- Fin de carga de cinta ---
 
+const subtitleToggle = document.getElementById('subtitleToggle');
+let subtitlesEnabled = true;
 function updateSubtitleTrack(subtitleFile) {
   const existing = document.getElementById('subsTrack');
   if (existing) existing.remove();
@@ -594,10 +586,20 @@ function updateSubtitleTrack(subtitleFile) {
     track.label = 'Subtítulos';
     track.srclang = 'es';
     track.src = subtitleFile;
-    track.default = true;
+    track.default = subtitlesEnabled;
     player.appendChild(track);
+    track.track.mode = subtitlesEnabled ? 'showing' : 'disabled';
   }
+  subtitleToggle.hidden = !subtitleFile;
+  subtitleToggle.setAttribute('aria-pressed', String(subtitlesEnabled && !!subtitleFile));
 }
+subtitleToggle.onclick = () => {
+  const track = document.getElementById('subsTrack');
+  if (!track) return;
+  subtitlesEnabled = !subtitlesEnabled;
+  track.track.mode = subtitlesEnabled ? 'showing' : 'disabled';
+  subtitleToggle.setAttribute('aria-pressed', String(subtitlesEnabled));
+};
 socket.on('subtitle-changed', ({ subtitleFile }) => updateSubtitleTrack(subtitleFile));
 
 socket.on('host-status', ({ isHost: host, hostToken: token }) => {
@@ -616,15 +618,17 @@ socket.on('host-status', ({ isHost: host, hostToken: token }) => {
   document.getElementById('hostControlsWrap').style.display = isHost ? 'flex' : 'none';
   document.getElementById('hostPanelWrap').style.display = isHost ? 'block' : 'none';
   document.getElementById('changeVideoLink').href = `/library.html?fromRoom=${roomId}`;
+  document.getElementById('changeVideoLink').hidden = !isHost;
+  if (isHost) updateHostPause(false);
   // Al volverse host recién ahora (p. ej. traspaso de control remoto), se muestra el overlay un
   // momento en celular para que la persona se dé cuenta de que ahí están el badge y los botones
   // de salto — si no, como arrancan ocultos, podría no descubrirlos nunca sin tocar el video antes.
   if (isHost && mobileLayoutQuery.matches) showControlsOverlay();
 });
 
-socket.on('viewer-count', n => document.getElementById('viewers').textContent = `👥 ${n}`);
+socket.on('viewer-count', n => document.getElementById('viewers').textContent = n);
 
-socket.on('kicked', async () => { await mnAlert('Te expulsaron de la sala 🚪'); location.href = '/'; });
+socket.on('kicked', async () => { await mnAlert('Te expulsaron de la sala.'); location.href = '/'; });
 socket.on('mute-status', ({ muted }) => {
   document.getElementById('mutedBanner').style.display = muted ? 'block' : 'none';
   const chatInputEl = document.getElementById('chatInput');
@@ -647,7 +651,7 @@ socket.on('viewer-list', (list) => {
         <button class="kick" data-id="${v.id}">Expulsar</button>
       </span>`;
     }
-    row.innerHTML = `<span>${v.isHost ? '🎛 ' : ''}<span class="viewer-name">${escapeHtml(v.username)}</span>${v.buffering ? ' ⏳' : ''}${v.muted ? ' 🔇' : ''}</span>${actions}`;
+    row.innerHTML = `<span><span class="viewer-name">${escapeHtml(v.username)}</span>${v.isHost ? ' · Anfitrión' : ''}${v.buffering ? ' · Cargando' : ''}${v.muted ? ' · Silenciado' : ''}</span>${actions}`;
     row.querySelector('.viewer-name').style.setProperty('--user-color', usernameColor(v.username, v.isHost));
     el.appendChild(row);
   });
@@ -656,15 +660,31 @@ socket.on('viewer-list', (list) => {
   el.querySelectorAll('.make-host').forEach(b => b.onclick = async () => { if (await mnConfirm('¿Darle el control remoto a este usuario?')) socket.emit('make-host', b.dataset.id); });
 });
 
-// --- Tabs ---
-document.querySelectorAll('.tabs button').forEach(btn => {
-  btn.onclick = () => {
-    document.querySelectorAll('.tabs button').forEach(b => b.classList.remove('active'));
-    document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
-    btn.classList.add('active');
-    document.getElementById('panel-' + btn.dataset.tab).classList.add('active');
-  };
-});
+const roomTabs = [...document.querySelectorAll('.tabs [data-tab]')];
+const collapseSide = document.getElementById('collapseSide');
+const screenRow = document.querySelector('.screen-row');
+let activePanel = 'chat';
+function showRoomPanel(panel) {
+  const expanded = !!panel;
+  if (expanded) activePanel = panel;
+  screenRow.classList.toggle('side-collapsed', !expanded);
+  collapseSide.setAttribute('aria-expanded', String(expanded));
+  collapseSide.textContent = expanded ? 'Plegar' : 'Abrir';
+  for (const button of roomTabs) {
+    const selected = button.dataset.tab === panel;
+    button.setAttribute('aria-expanded', String(selected));
+    button.classList.toggle('active', selected);
+    document.getElementById(`panel-${button.dataset.tab}`).classList.toggle('active', selected);
+  }
+  if (panel === 'chat') {
+    const messages = document.getElementById('messages');
+    messages.scrollTop = messages.scrollHeight;
+  }
+}
+for (const button of roomTabs) {
+  button.onclick = () => showRoomPanel(button.getAttribute('aria-expanded') === 'true' ? null : button.dataset.tab);
+}
+collapseSide.onclick = () => showRoomPanel(screenRow.classList.contains('side-collapsed') ? activePanel : null);
 
 // --- Sincronización (solo se emite si soy host) ---
 function sendPlaybackSync(type) {
@@ -682,6 +702,7 @@ socket.on('sync', (data) => {
   const paused = data.type === 'heartbeat' ? data.paused
     : data.type === 'pause' ? true : data.type === 'play' ? false
     : remotePlaybackPosition?.paused ?? !wantsPlayback;
+  updateHostPause(paused);
   rememberPlaybackPosition(data.time, paused);
   if (initialPositionListener || (videoSource === 'drive' && (driveLoading || driveError))) {
     pendingInitialPosition = { time: data.time, paused };
@@ -822,6 +843,22 @@ document.addEventListener('mouseup', endDrag);
 seekBar.addEventListener('touchstart', startDrag, { passive: false });
 document.addEventListener('touchmove', moveDrag, { passive: true });
 document.addEventListener('touchend', endDrag);
+seekBar.addEventListener('keydown', (event) => {
+  if (!isHost || !Number.isFinite(player.duration) || player.duration <= 0) return;
+  const positions = { ArrowLeft: player.currentTime - 5, ArrowDown: player.currentTime - 5,
+    ArrowRight: player.currentTime + 5, ArrowUp: player.currentTime + 5, Home: 0, End: player.duration };
+  if (!Object.hasOwn(positions, event.key)) return;
+  event.preventDefault();
+  player.currentTime = Math.max(0, Math.min(positions[event.key], player.duration));
+});
+function describeSeek() {
+  const duration = Number.isFinite(player.duration) ? player.duration : 0;
+  seekBar.setAttribute('aria-valuemax', String(Math.floor(duration)));
+  seekBar.setAttribute('aria-valuenow', String(Math.floor(player.currentTime)));
+  seekBar.setAttribute('aria-valuetext', `${formatTime(player.currentTime)} de ${formatTime(duration)}`);
+}
+player.addEventListener('durationchange', describeSeek);
+player.addEventListener('timeupdate', describeSeek);
 
 // Progreso, buffer y tiempo: se actualizan solos mientras no se está arrastrando la barra.
 // La barra de invitado (guestSeekFill/guestTimeLabel) se actualiza siempre en paralelo a la del
@@ -1112,7 +1149,7 @@ document.getElementById('subtitleFile').addEventListener('change', async (e) => 
     const res = await fetch(`/room/${roomId}/upload-subtitle`, { method: 'POST', body: form });
     const data = await res.json();
     if (data.error) { statusEl.textContent = 'Error: ' + data.error; return; }
-    statusEl.textContent = '✅ Subtítulos activados para todos';
+    statusEl.textContent = 'Subtítulos disponibles para todos';
     setTimeout(() => statusEl.textContent = '', 3000);
   } catch (err) {
     statusEl.textContent = 'No se pudo subir el archivo.';

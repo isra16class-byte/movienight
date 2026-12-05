@@ -37,7 +37,7 @@ function worker({ network = async () => new Response('nuevo'), installError = fa
     caches: {
       open: async () => cache,
       match: cache.match,
-      keys: async () => ['movienight-shell-v1', 'movienight-shell-v2', 'otra-cache'],
+      keys: async () => ['movienight-shell-v1', 'movienight-shell-v2', 'movienight-shell-v3', 'otra-cache'],
       delete: async name => { deleted.push(name); },
     },
     fetch: async req => { fetches++; return network(req); },
@@ -129,6 +129,6 @@ test('SW: un fallo de escritura de caché no rompe una respuesta de red correcta
 test('SW: al activar solo elimina versiones anteriores de su propio shell', async () => {
   const sw = worker();
   await sw.lifecycle('activate');
-  assert.deepEqual(sw.deleted, ['movienight-shell-v1']);
+  assert.deepEqual(sw.deleted, ['movienight-shell-v1', 'movienight-shell-v2']);
   assert.equal(sw.claimed, true);
 });

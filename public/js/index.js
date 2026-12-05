@@ -361,14 +361,14 @@ const accountBar = document.getElementById('accountBar');
 function renderAccountBar() {
   if (currentUser) {
     accountBar.innerHTML = `
-      <span>👤 ${escapeHtml(currentUser.email)}</span>
+      <span>${escapeHtml(currentUser.email)}</span>
       <span class="account-sep">·</span>
       <button id="logoutBtn">Cerrar sesión</button>
     `;
     document.getElementById('logoutBtn').onclick = doLogout;
   } else {
     accountBar.innerHTML = `
-      <button id="loginBtn">🔑 Iniciar sesión</button>
+      <button id="loginBtn">Iniciar sesión</button>
       <span class="account-sep">·</span>
       <button id="registerBtn">Crear cuenta</button>
     `;

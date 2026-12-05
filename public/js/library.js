@@ -6,29 +6,30 @@ const cassetteIcon = `<svg class="cassette-spin cassette-spin-cyan" width="16" h
 const params = new URLSearchParams(location.search);
 const fromRoom = /^[a-f\d]{6}$/i.test(params.get('fromRoom') || '') ? params.get('fromRoom').toLowerCase() : null;
 const roomHostToken = fromRoom ? localStorage.getItem('mn_host_' + fromRoom) : null;
-const useLabel = fromRoom ? 'Cambiar a esta cinta' : 'Usar';
+const useLabel = fromRoom ? 'Usar en esta sala' : 'Crear sala';
 
 if (fromRoom) {
-  document.getElementById('libTitle').textContent = 'ELEGIR CINTA PARA LA SALA';
-  document.getElementById('libTagline').textContent = 'Elige un video ya subido para cambiar la cinta de tu sala activa, o sube uno nuevo.';
+  document.getElementById('libTagline').textContent = 'Elige una cinta para tu sala activa.';
   const backLink = document.getElementById('backLink');
   backLink.href = `/room/${fromRoom}`;
   backLink.textContent = '◂ Volver a la sala';
-  document.getElementById('newUploadWrap').style.display = 'block';
+  document.getElementById('uploadFromHome').hidden = true;
+  document.getElementById('uploadFromRoom').hidden = false;
 }
 
 const tapeList = document.getElementById('tapeList');
 
-function formatSize(bytes) {
-  if (bytes >= 1024 ** 3) return (bytes / 1024 ** 3).toFixed(1) + ' GB';
-  if (bytes >= 1024 ** 2) return (bytes / 1024 ** 2).toFixed(0) + ' MB';
-  return Math.round(bytes / 1024) + ' KB';
+function formatDuration(ms) {
+  if (!Number.isFinite(ms) || ms <= 0) return 'Duración no disponible';
+  const seconds = Math.floor(ms / 1000);
+  const minutes = Math.floor(seconds / 60);
+  const remainder = String(seconds % 60).padStart(2, '0');
+  if (minutes < 60) return `${minutes}:${remainder}`;
+  return `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, '0')}:${remainder}`;
 }
 
-function formatDate(ms) {
-  const d = new Date(ms);
-  return d.toLocaleDateString('es', { day: '2-digit', month: 'short' }) + ' · ' +
-         d.toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' });
+function catalogIcon(name) {
+  return `<svg class="mn-icon" aria-hidden="true"><use href="/icons/controls.svg#${name}"></use></svg>`;
 }
 
 // --- Modal genérico: reemplaza prompt()/confirm()/alert() nativos del navegador ---
@@ -195,14 +196,14 @@ const accountBar = document.getElementById('accountBar');
 function renderAccountBar() {
   if (currentUser) {
     accountBar.innerHTML = `
-      <span>👤 ${escapeHtml(currentUser.email)}</span>
+      <span>${escapeHtml(currentUser.email)}</span>
       <span class="account-sep">·</span>
       <button id="logoutBtn">Cerrar sesión</button>
     `;
     document.getElementById('logoutBtn').onclick = doLogout;
   } else {
     accountBar.innerHTML = `
-      <button id="loginBtn">🔑 Iniciar sesión</button>
+      <button id="loginBtn">Iniciar sesión</button>
       <span class="account-sep">·</span>
       <button id="registerBtn">Crear cuenta</button>
     `;
@@ -311,12 +312,16 @@ async function doForgotPassword(prefillEmail = '') {
   }
 }
 
-const sources = { all: 'Todos', r2: 'Cloudflare R2', drive: 'Mi Drive', local: 'Disco local' };
+const sources = { all: 'Todas', drive: 'Mi Drive', r2: 'Cloudflare R2', local: 'Disco local' };
 const catalogStatus = document.getElementById('catalogStatus');
 const myDrive = document.getElementById('myDrive');
 const driveConnectionStatus = document.getElementById('driveConnectionStatus');
 const importStatus = document.getElementById('driveImportStatus');
 const filters = document.getElementById('catalogFilters');
+const catalogSearch = document.getElementById('catalogSearch');
+const catalogSort = document.getElementById('catalogSort');
+const catalogViews = document.getElementById('catalogViews');
+const driveMenu = document.getElementById('driveMenu');
 const retryCatalog = document.getElementById('retryCatalog');
 const signInDrive = document.getElementById('signInDrive');
 const connectDrive = document.getElementById('connectDrive');
@@ -331,6 +336,34 @@ let driveAccount;
 let driveBusy = false;
 let loadGeneration = 0;
 let pickerLoader;
+let catalogFailed = false;
+const tapeNames = new Intl.Collator('es', { sensitivity: 'base', numeric: true });
+const searchText = (text) => text.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLocaleLowerCase('es');
+
+function changeView(view) {
+  tapeList.classList.toggle('catalog-grid', view === 'grid');
+  tapeList.classList.toggle('catalog-list', view === 'list');
+  for (const button of catalogViews.children) button.setAttribute('aria-pressed', String(button.dataset.view === view));
+}
+
+catalogSearch.addEventListener('input', () => renderTapes());
+catalogSort.addEventListener('change', () => renderTapes());
+catalogViews.addEventListener('click', (event) => {
+  const view = event.target.closest('[data-view]')?.dataset.view;
+  if (view) {
+    changeView(view);
+    try { localStorage.setItem('mn_catalog_view', view); } catch { /* storage unavailable */ }
+  }
+});
+try { if (localStorage.getItem('mn_catalog_view') === 'list') changeView('list'); } catch { /* storage unavailable */ }
+for (const menu of document.querySelectorAll('.catalog-menu')) {
+  menu.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || !menu.open) return;
+    menu.open = false;
+    menu.querySelector('summary').focus();
+  });
+  document.addEventListener('click', (event) => { if (!menu.contains(event.target)) menu.open = false; });
+}
 
 function emptyTapes(message) {
   const li = document.createElement('li');
@@ -341,6 +374,7 @@ function emptyTapes(message) {
 
 async function loadTapes(focusId) {
   const generation = ++loadGeneration;
+  catalogFailed = false;
   catalogStatus.textContent = 'Cargando cintas…';
   tapeList.setAttribute('aria-busy', 'true');
   retryCatalog.disabled = true;
@@ -375,6 +409,8 @@ async function loadTapes(focusId) {
     return renderTapes(focusId);
   } catch (err) {
     if (generation !== loadGeneration) return;
+    catalogFailed = true;
+    catalog = [];
     emptyTapes(err.message || 'No se pudo cargar la biblioteca.');
     catalogStatus.textContent = 'No se pudo actualizar la biblioteca.';
     retryCatalog.hidden = false;
@@ -397,12 +433,13 @@ function renderMyDrive() {
   addDrive.hidden = !connected;
   disconnectDrive.hidden = !driveAccount || driveAccount.status === 'disconnected';
   replaceDrive.hidden = driveAccount?.status !== 'disconnected' || !driveAccount.email;
+  driveMenu.hidden = disconnectDrive.hidden && replaceDrive.hidden;
   for (const button of driveButtons) button.disabled = driveBusy;
   const detail = {
     'sign-in': 'Inicia sesión en MovieNight para conectar tu cuenta de Google.',
     reconnect: 'Google Drive necesita una nueva autorización.',
     disconnected: 'Conecta Google Drive para agregar tus MP4.',
-    available: 'Solo tú puedes elegir estas cintas en la biblioteca.',
+    available: 'Conectado',
     error: 'No se completó la consulta a Google Drive.',
   };
   driveConnectionStatus.textContent = [driveAccount?.email, detail[provider]].filter(Boolean).join(' · ');
@@ -420,26 +457,43 @@ function clearMyDrive() {
 }
 
 function renderTapes(focusId) {
-  const tapes = catalog.filter((tape) => activeSource === 'all' || tape.source === activeSource);
+  if (catalogFailed) return false;
+  const query = searchText(catalogSearch.value.trim());
+  const sourceTapes = catalog.filter((tape) => activeSource === 'all' || tape.source === activeSource);
+  const tapes = sourceTapes.filter((tape) => searchText(tape.displayName).includes(query));
+  if (catalogSort.value === 'title') tapes.sort((first, second) => tapeNames.compare(first.displayName, second.displayName));
+  else tapes.sort((first, second) => new Date(second.mtime) - new Date(first.mtime));
   if (!tapes.length) {
-    emptyTapes(activeSource === 'all' ? 'Todavía no hay cintas en la biblioteca.' : 'No hay cintas de este origen.');
+    emptyTapes(query && sourceTapes.length ? 'No hay cintas que coincidan con la búsqueda.'
+      : activeSource === 'all' ? 'Todavía no hay cintas en la biblioteca.' : 'No hay cintas de este origen.');
     return false;
   }
   tapeList.replaceChildren();
   let importedRow;
   tapes.forEach(tape => {
     const li = document.createElement('li');
-    li.className = 'tape-item';
+    li.className = `tape-item catalog-tape catalog-tape-${tape.source}`;
     li.innerHTML = `
-      <span class="tape-item-icon" aria-hidden="true">📼</span>
+      <div class="catalog-cover" aria-hidden="true">${catalogIcon('library')}</div>
       <div class="tape-item-info">
-        <div class="tape-item-name">${escapeHtml(tape.displayName)}</div>
-        <div class="tape-item-meta">${sources[tape.source]} · ${formatSize(tape.size)} · ${formatDate(tape.mtime)}</div>
+        <h2 class="tape-item-name">${escapeHtml(tape.displayName)}</h2>
+        <div class="tape-item-meta">${sources[tape.source]} · ${formatDuration(tape.durationMs)}</div>
       </div>
       <div class="tape-item-actions">
         <button class="use-btn">${useLabel}</button>
       </div>
     `;
+    if (tape.source === 'drive' && tape.hasThumbnail && tape.availability === 'available' && catalogProviders.drive === 'available') {
+      const cover = li.querySelector('.catalog-cover');
+      const image = new Image();
+      image.alt = '';
+      image.loading = 'lazy';
+      image.decoding = 'async';
+      image.addEventListener('load', () => cover.classList.add('has-thumbnail'), { once: true });
+      image.addEventListener('error', () => image.remove(), { once: true });
+      cover.append(image);
+      image.src = `/api/drive/items/${encodeURIComponent(tape.driveId)}/thumbnail`;
+    }
     const use = li.querySelector('.use-btn');
     use.setAttribute('aria-label', `${useLabel}: ${tape.displayName}`);
     use.disabled = tape.availability !== 'available' || (tape.source === 'drive' && ['reconnect', 'disconnected'].includes(catalogProviders.drive));
@@ -452,7 +506,8 @@ function renderTapes(focusId) {
     }
     const remove = document.createElement('button');
     remove.className = 'delete-btn';
-    remove.textContent = tape.source === 'drive' ? 'Quitar' : '🗑';
+    if (tape.source === 'drive') remove.textContent = 'Quitar';
+    else remove.innerHTML = catalogIcon('trash');
     remove.setAttribute('aria-label', `${tape.source === 'drive' ? 'Quitar de Mi Drive' : 'Borrar'}: ${tape.displayName}`);
     remove.onclick = () => deleteTape(tape, remove);
     li.querySelector('.tape-item-actions').append(remove);
@@ -527,7 +582,7 @@ async function deleteTape(tape, button) {
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'No se pudo quitar la cinta.');
     await loadTapes();
-    const target = fromDrive && !addDrive.hidden ? addDrive : filters.querySelector('[aria-pressed="true"]');
+    const target = fromDrive && !addDrive.hidden ? addDrive.closest('details').querySelector('summary') : filters.querySelector('[aria-pressed="true"]');
     target?.focus();
   } catch (err) {
     await mnAlert(err.message || 'No se pudo quitar la cinta. Intenta de nuevo.');
@@ -579,8 +634,8 @@ function pickVideo(picker, options) {
       .setCallback((result) => {
         if (![picker.Action.PICKED, picker.Action.CANCEL].includes(result.action)) return;
         dialog.setVisible(false);
-        resolve(result.action === picker.Action.PICKED ? result.docs?.[0] : null);
-      }).build();
+        resolve(result.action === picker.Action.PICKED ? result.docs || [] : []);
+      }).enableFeature(picker.Feature.MULTISELECT_ENABLED).build();
     dialog.setVisible(true);
   });
 }
@@ -604,7 +659,8 @@ async function withDriveAction(trigger, action) {
     driveBusy = false;
     renderMyDrive();
     if (sameAccount() && !focused) {
-      (trigger.hidden ? driveButtons.find((button) => !button.hidden) : trigger)?.focus();
+      const target = trigger.hidden ? driveButtons.find((button) => !button.hidden) : trigger;
+      (target?.closest('details:not([open])')?.querySelector('summary') || target)?.focus();
     }
   }
 }
@@ -643,25 +699,47 @@ function addFromDrive() {
     if (!sameAccount()) return;
     const selected = await pickVideo(picker, options);
     if (!sameAccount()) return;
-    if (!selected) { importStatus.textContent = 'Selección cancelada.'; return; }
-    importStatus.textContent = 'Verificando video…';
-    const selection = { fileId: selected.id, resourceKey: selected.resourceKey || undefined };
-    let result;
-    try { result = await postDrive('import', selection); } catch (err) {
+    if (!selected.length) { importStatus.textContent = 'Selección cancelada.'; return; }
+    importStatus.textContent = 'Verificando videos…';
+    const results = [];
+    const errors = [];
+    let refresh = false;
+    for (const file of selected) {
       if (!sameAccount()) return;
-      if (err.code !== 'DRIVE_CONFIRM_REVISION') throw err;
-      if (!(await mnConfirm('El archivo cambió en Drive. ¿Actualizar la cinta con la versión nueva?', 'Confirmar versión'))) {
-        importStatus.textContent = 'Actualización cancelada.';
-        await loadTapes();
-        return;
+      try {
+        const selection = { fileId: file.id, resourceKey: file.resourceKey || undefined };
+        let result;
+        try { result = await postDrive('import', selection); } catch (err) {
+          if (!sameAccount()) return;
+          if (err.code !== 'DRIVE_CONFIRM_REVISION') throw err;
+          refresh = true;
+          const confirm = await mnConfirm(`El archivo «${file.name || 'de Drive'}» cambió. ¿Actualizar la cinta con la versión nueva?`, 'Confirmar versión');
+          if (!sameAccount()) return;
+          if (!confirm) continue;
+          result = await postDrive('import', { ...selection, confirmRevision: err.confirmation });
+        }
+        results.push(result);
+      } catch (err) {
+        if (!sameAccount()) return;
+        errors.push(err.message);
+        if (err.code === 'DRIVE_RECONNECT') {
+          refresh = true;
+          break;
+        }
       }
-      if (!sameAccount()) return;
-      result = await postDrive('import', { ...selection, confirmRevision: err.confirmation });
     }
     if (!sameAccount()) return;
-    activeSource = 'drive';
-    const focused = await loadTapes(result.item.driveId);
-    if (sameAccount()) importStatus.textContent = result.added ? 'Video agregado.' : result.updated ? 'Video actualizado.' : 'Este video ya estaba en Mi Drive.';
+    if (results.length) activeSource = 'drive';
+    const focused = (results.length || refresh) && await loadTapes(results[0]?.item.driveId);
+    const added = results.filter((result) => result.added).length;
+    const updated = results.filter((result) => result.updated).length;
+    const alreadyInDrive = results.length - added - updated;
+    if (sameAccount()) importStatus.textContent = [
+      added === 1 ? 'Video agregado.' : added ? `Videos agregados: ${added}.` : '',
+      updated ? `Videos actualizados: ${updated}.` : '',
+      alreadyInDrive ? `Ya estaban en Mi Drive: ${alreadyInDrive}.` : '',
+      ...new Set(errors),
+    ].filter(Boolean).join(' ') || 'Actualización cancelada.';
     return focused;
   });
 }
@@ -684,12 +762,15 @@ signInDrive.onclick = doLogin;
 connectDrive.onclick = () => connectMyDrive(connectDrive);
 disconnectDrive.onclick = disconnectMyDrive;
 replaceDrive.onclick = () => connectMyDrive(replaceDrive, true);
-addDrive.onclick = addFromDrive;
+addDrive.onclick = () => {
+  addDrive.closest('details').open = false;
+  addFromDrive();
+};
 refreshAuthState().then(async () => {
   await loadTapes();
   if (returnedFromDrive) {
     const target = [signInDrive, ...driveButtons].find((button) => !button.hidden);
-    target?.focus();
+    (target?.closest('details:not([open])')?.querySelector('summary') || target)?.focus();
   }
 });
 window.addEventListener('pageshow', async (event) => {
@@ -702,6 +783,12 @@ window.addEventListener('pageshow', async (event) => {
 // --- Subir una cinta nueva directo a la sala activa (solo cuando venimos de una sala) ---
 if (fromRoom) {
   const newTapeFile = document.getElementById('newTapeFile');
+  document.getElementById('uploadFromRoom').onclick = (event) => {
+    const menu = event.currentTarget.closest('details');
+    menu.open = false;
+    menu.querySelector('summary').focus();
+    newTapeFile.click();
+  };
   const newTapeFileName = document.getElementById('newTapeFileName');
   const newTapeProgressWrap = document.getElementById('newTapeProgressWrap');
   const newTapeProgressBar = document.getElementById('newTapeProgressBar');
@@ -726,6 +813,7 @@ if (fromRoom) {
   newTapeFile.addEventListener('change', async () => {
     const file = newTapeFile.files[0];
     if (!file) return;
+    document.getElementById('newUploadWrap').hidden = false;
     if (!roomHostToken) { newTapeStatus.textContent = 'No tienes permisos de host en esta sala desde este navegador.'; return; }
 
     // Fase 2bis, "la biblioteca deja de depender de una única LIBRARY_PASSWORD": con sesión iniciada

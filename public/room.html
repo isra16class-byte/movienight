@@ -18,11 +18,29 @@
 </head>
 <body>
 <div class="room-scene">
+  <header class="room-header">
+    <div class="room-heading">
+      <h1>Sala <span id="roomCodeText"></span></h1>
+      <button class="room-action" type="button" id="copyBtn"><svg class="mn-icon" aria-hidden="true"><use href="/icons/controls.svg#link"></use></svg> <span>Copiar invitación</span></button>
+      <span class="room-feedback" id="copyStatus" role="status"></span>
+    </div>
+    <button class="room-action" type="button" id="leaveBtn">Salir</button>
+  </header>
+  <div class="room-tape">
+    <div class="room-tape-title">
+      <svg class="mn-icon" aria-hidden="true"><use href="/icons/controls.svg#library"></use></svg>
+      <strong id="currentTape">Cinta de la sala</strong>
+    </div>
+    <a class="room-action" id="changeVideoLink" href="#" hidden>Cambiar cinta</a>
+    <button class="room-action" type="button" id="subtitleToggle" aria-pressed="false" hidden><svg class="mn-icon" aria-hidden="true"><use href="/icons/controls.svg#cc"></use></svg> Subtítulos</button>
+    <span id="roomConnection" class="room-feedback" role="status"></span>
+    <span id="hostPauseStatus" class="room-feedback" role="status"></span>
+  </div>
   <div class="screen-row">
     <div class="main">
       <div class="screen-wrap">
-        <div class="viewers-badge" id="viewers">👥 0</div>
-        <div class="host-badge hidden-by-default" id="hostBadge">🎛 CONTROL REMOTO</div>
+        <div class="viewers-badge"><svg class="mn-icon" aria-hidden="true"><use href="/icons/controls.svg#people"></use></svg> <span id="viewers">0</span></div>
+        <div class="host-badge hidden-by-default" id="hostBadge">Control remoto</div>
         <div class="fs-emoji" id="fsEmoji">
           <button class="fs-emoji-toggle" id="fsEmojiToggle" title="Reacciones" aria-label="Reacciones">😊</button>
           <div class="fs-emoji-panel" id="fsEmojiPanel"></div>
@@ -39,7 +57,7 @@
             <span id="playPauseIcon">▶</span>
           </button>
           <button id="skipBackBtn" class="skip-btn" title="Retroceder 10s"><span class="skip-icon">↺</span><span class="skip-label">10</span></button>
-          <div class="seek-bar" id="seekBar">
+          <div class="seek-bar" id="seekBar" tabindex="0" role="slider" aria-label="Posición del video" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0">
             <div class="seek-track">
               <div class="seek-buffered" id="seekBuffered"></div>
               <div class="seek-fill" id="seekFill"></div>
@@ -61,41 +79,21 @@
           </div>
           <span class="time-label" id="guestTimeLabel">0:00 / 0:00</span>
           <div class="vol-control" id="volControl">
-            <button id="volToggleBtn" title="Volumen">🔊</button>
-            <input type="range" id="volSlider" class="vol-slider" min="0" max="1" step="0.05" value="1">
+            <button id="volToggleBtn" title="Volumen" aria-label="Volumen"><svg class="mn-icon" aria-hidden="true"><use href="/icons/controls.svg#volume"></use></svg></button>
+            <input type="range" id="volSlider" class="vol-slider" aria-label="Nivel de volumen" min="0" max="1" step="0.05" value="1">
           </div>
           <button id="fsBtn" title="Pantalla completa">⛶</button>
         </div>
-        <div class="muted-banner hidden-by-default" id="mutedBanner">🔇 Te silenciaron el chat</div>
-        <div class="restart-banner hidden-by-default" id="restartBanner">🔄 El servidor se está reiniciando — la conexión se corta unos segundos y vuelve sola</div>
+        <div class="muted-banner hidden-by-default" id="mutedBanner">Te silenciaron el chat</div>
+        <div class="restart-banner hidden-by-default" id="restartBanner">El servidor se está reiniciando. La conexión vuelve sola.</div>
       </div>
     </div>
 
-    <div class="side">
-      <div class="floaters floaters-room">
-        <span class="floater">📼</span>
-        <span class="floater">🎞️</span>
-        <span class="floater">💿</span>
-        <span class="floater">📀</span>
-        <span class="floater">📼</span>
-        <span class="floater">🎞️</span>
-      </div>
-      <div class="side-header" id="sideHeaderDesktop">
-        <div class="code-salir-group" id="codeSalirGroup">
-          <div class="osd-counter">
-            <span class="rec-dot"></span>
-            <span class="osd-counter-code" id="roomCodeText"></span>
-            <button class="osd-counter-copy" id="copyBtn" title="Copiar link">COPIAR</button>
-          </div>
-          <div class="side-actions">
-            <button class="leave-btn" id="leaveBtn"><span class="leave-btn-icon">🚪</span> Salir</button>
-          </div>
-        </div>
-      </div>
-
-      <div class="tabs">
-        <button class="active" data-tab="chat">Chat</button>
-        <button data-tab="people">Sala</button>
+    <aside class="side" aria-label="Chat y participantes">
+      <div class="tabs" role="group" aria-label="Paneles de la sala">
+        <button class="active" type="button" data-tab="chat" aria-expanded="true" aria-controls="panel-chat">Chat</button>
+        <button type="button" data-tab="people" aria-expanded="false" aria-controls="panel-people"><svg class="mn-icon" aria-hidden="true"><use href="/icons/controls.svg#people"></use></svg> Participantes</button>
+        <button type="button" id="collapseSide" aria-expanded="true" aria-controls="panel-chat panel-people">Plegar</button>
       </div>
 
       <div class="panel active" id="panel-chat">
@@ -123,27 +121,22 @@
           <button class="reply-preview-cancel" id="replyPreviewCancel" title="Cancelar respuesta" aria-label="Cancelar respuesta">✕</button>
         </div>
         <div class="chat-input">
-          <div id="chatInput" class="chat-input-field" contenteditable="true" data-placeholder="Escribe algo..." role="textbox" aria-multiline="false" enterkeyhint="send"></div>
+          <div id="chatInput" class="chat-input-field" contenteditable="true" data-placeholder="Escribe algo..." role="textbox" aria-label="Mensaje de chat" aria-multiline="false" enterkeyhint="send"></div>
           <button id="chatSendBtn" class="chat-send-btn" title="Enviar" aria-label="Enviar mensaje">➤</button>
         </div>
       </div>
 
       <div class="panel" id="panel-people">
-        <!-- En celular, el código de sala y el botón Salir se mudan acá (ver JS más abajo) para
-             que la pestaña Chat quede libre y el chat sea más visible mientras se ve la peli.
-             En PC se quedan arriba de las pestañas, tal como estaban. -->
-        <div class="side-header" id="codeSalirSlotMobile"></div>
         <div id="viewerList"></div>
         <div class="host-panel hidden-by-default" id="hostPanelWrap">
-          <a class="change-video-link" id="changeVideoLink" href="#">📼 Cambiar cinta</a>
           <div class="subtitle-upload">
-            <label for="subtitleFile">🗣️ Subir subtítulos (.srt)</label>
-            <input type="file" id="subtitleFile" accept=".srt,.vtt">
+            <label for="subtitleFile"><svg class="mn-icon" aria-hidden="true"><use href="/icons/controls.svg#cc"></use></svg> Subir subtítulos (.srt o .vtt)</label>
+            <input class="visually-hidden-file" type="file" id="subtitleFile" accept=".srt,.vtt">
           </div>
           <div id="subtitleStatus" class="subtitle-status"></div>
         </div>
       </div>
-    </div>
+    </aside>
   </div>
 </div>
 
